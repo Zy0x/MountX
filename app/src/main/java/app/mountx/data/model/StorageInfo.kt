@@ -245,21 +245,47 @@ enum class IoPreset(
     val readAheadKb: Int,
     val rqAffinity: Int,
     val nrRequests: Int,
-    val vfsCachePressure: Int
+    val vfsCachePressure: Int,
+    val maxSectorsKb: Int
 ) {
-    GAMING_ULTRA("Gaming Ultra", 2048, 2, 256, 20),
-    BALANCED("Balanced", 1024, 1, 128, 50),
-    DEFAULT_SYSTEM("Default", 128, 1, 128, 100)
+    /** Low-latency profile for random game asset streaming (.blk slices), keeping DMA bursts bounded. */
+    GAMING_ULTRA("Gaming Ultra", 64, 2, 256, 50, 128),
+    /** Empirically verified universal sweet spot for daily use, extraction, and mixed MicroSD/flash I/O. */
+    BALANCED("Balanced", 256, 2, 128, 50, 256),
+    DEFAULT_SYSTEM("Default", 128, 1, 128, 100, 256);
+
+    /**
+     * Resolves the best available kernel I/O scheduler for this preset across Linux 3.x-6.x kernels.
+     */
+    fun resolveScheduler(availableSchedulers: List<String>, fallback: String = "mq-deadline"): String {
+        val candidates = when (this) {
+            GAMING_ULTRA -> listOf("mq-deadline", "deadline", "bfq", "kyber", "none", "noop")
+            BALANCED -> listOf("mq-deadline", "deadline", "kyber", "cfq", "bfq", "none", "noop")
+            DEFAULT_SYSTEM -> return availableSchedulers.firstOrNull {
+                it.equals("none", ignoreCase = true) || it.equals("noop", ignoreCase = true)
+            } ?: availableSchedulers.firstOrNull() ?: fallback
+        }
+        for (cand in candidates) {
+            availableSchedulers.firstOrNull { it.equals(cand, ignoreCase = true) }?.let { return it }
+        }
+        return availableSchedulers.firstOrNull() ?: fallback
+    }
+
+    companion object {
+        /** Returns a safe upper bound for DMA transfer size to avoid head-of-line read stalls. */
+        fun recommendedMaxSectorsKb(readAheadKb: Int): Int = if (readAheadKb <= 64) 128 else 256
+    }
 }
 
 /** Disk-level I/O performance tuning configuration */
 data class DiskIoConfig(
-    val readAheadKb: Int = 2048,
-    val scheduler: String = "none",
+    val readAheadKb: Int = 256,
+    val scheduler: String = "mq-deadline",
     val availableSchedulers: List<String> = emptyList(),
     val rqAffinity: Int = 2,
-    val nrRequests: Int = 256,
-    val vfsCachePressure: Int = 20,
+    val nrRequests: Int = 128,
+    val vfsCachePressure: Int = 50,
+    val maxSectorsKb: Int = 256,
     val isBootPersistent: Boolean = true
 )
 

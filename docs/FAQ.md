@@ -105,7 +105,7 @@ If the MicroSD is not present, the boot service detects that the block device is
 
 ### Does this affect battery life?
 
-The impact is negligible in normal use. The kernel-level bind-mounts themselves consume essentially no CPU. I/O Booster's `VFS_CACHE_PRESSURE=20` setting keeps more data in RAM cache, which slightly increases RAM usage but reduces MicroSD reads — actually improving battery life on long gaming sessions.
+The impact is negligible in normal use. The kernel-level bind-mounts themselves consume essentially no CPU. I/O Booster's `VFS_CACHE_PRESSURE=50` and `READ_AHEAD_KB=256` (`64` in Gaming Ultra) reduce wasted MicroSD re-reads without bloating RAM cache — improving responsiveness and battery efficiency on long sessions.
 
 The largest battery factor is the MicroSD card itself. Higher-performance cards (A2 class) consume slightly more power than slower cards, but the difference is minimal compared to the display and CPU.
 
@@ -114,7 +114,7 @@ The largest battery factor is the MicroSD card itself. Higher-performance cards 
 ### Will game loading times improve or get worse?
 
 It depends entirely on your MicroSD card speed:
-- **A2 U3 card + I/O Booster enabled** → loading times comparable to internal storage, sometimes faster due to larger read-ahead buffer.
+- **A2 U3 card + I/O Booster enabled (`mq-deadline`, bounded read-ahead)** → loading times and asset streaming stay smooth, avoiding random-read stalls from oversized 2MB prefetch buffers.
 - **Slow card (U1 or unrated)** → noticeably slower loading times. Not recommended.
 
 ---

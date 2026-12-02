@@ -4178,17 +4178,17 @@ __MX_SM_DETACH__
 
             // 1. Read-ahead buffer (KB)
             val raRes = RootShell.exec("cat $queueDir/read_ahead_kb 2>/dev/null")
-            val readAhead = raRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 2048
+            val readAhead = raRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 256
 
             // 2. I/O Schedulers
             val schedRes = RootShell.exec("cat $queueDir/scheduler 2>/dev/null")
-            val schedLine = schedRes.stdout.firstOrNull()?.trim() ?: "none"
+            val schedLine = schedRes.stdout.firstOrNull()?.trim() ?: "mq-deadline"
             val available = schedLine.split(Regex("\\s+"))
                 .map { it.removeSurrounding("[", "]").trim() }
                 .filter { it.isNotBlank() }
             val currentSched = Regex("\\[([^\\]]+)\\]").find(schedLine)?.groupValues?.get(1)
                 ?: available.firstOrNull()
-                ?: "none"
+                ?: "mq-deadline"
 
             // 3. CPU Core I/O Completion Affinity
             val affRes = RootShell.exec("cat $queueDir/rq_affinity 2>/dev/null")
@@ -4196,56 +4196,85 @@ __MX_SM_DETACH__
 
             // 4. Maximum requests in block queue
             val reqRes = RootShell.exec("cat $queueDir/nr_requests 2>/dev/null")
-            val nrRequests = reqRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 256
+            val nrRequests = reqRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 128
 
             // 5. Virtual Memory cache pressure
             val vfsRes = RootShell.exec("cat /proc/sys/vm/vfs_cache_pressure 2>/dev/null")
-            val vfsPressure = vfsRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 20
+            val vfsPressure = vfsRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 50
+
+            // 6. Bounded DMA burst ceiling
+            val maxSecRes = RootShell.exec("cat $queueDir/max_sectors_kb 2>/dev/null")
+            val maxSectorsKb = maxSecRes.stdout.firstOrNull()?.trim()?.toIntOrNull() ?: 256
 
             DiskIoConfig(
                 readAheadKb = readAhead,
                 scheduler = currentSched,
-                availableSchedulers = if (available.isNotEmpty()) available else listOf("none", "mq-deadline", "bfq"),
+                availableSchedulers = if (available.isNotEmpty()) available else listOf("mq-deadline", "bfq", "none"),
                 rqAffinity = affinity,
                 nrRequests = nrRequests,
                 vfsCachePressure = vfsPressure,
+                maxSectorsKb = maxSectorsKb,
                 isBootPersistent = true
             )
         }
     }
 
     /**
-     * Apply kernel block queue and VM cache parameters to maximize game loading and reduce latency.
+     * Apply kernel-agnostic block queue, scheduler expiry, WBT, and VM cache parameters.
      */
     suspend fun applyDiskIoConfig(diskName: String, config: DiskIoConfig): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanDisk = diskName.substringAfterLast("/").trim()
             val queueDir = "/sys/block/$cleanDisk/queue"
+            val readExpire = if (config.readAheadKb <= 64) 8 else 10
+            val applyScript = """
+                qDir="$queueDir"
+                bdiRa="/sys/class/block/$cleanDisk/bdi/read_ahead_kb"
+                if [ -d "${'$'}qDir" ]; then
+                    [ -w "${'$'}qDir/read_ahead_kb" ] && echo ${config.readAheadKb} > "${'$'}qDir/read_ahead_kb" 2>/dev/null || true
+                    if [ -n "${config.scheduler}" ] && [ -w "${'$'}qDir/scheduler" ]; then
+                        if grep -qw "${config.scheduler}" "${'$'}qDir/scheduler" 2>/dev/null; then
+                            echo "${config.scheduler}" > "${'$'}qDir/scheduler" 2>/dev/null || true
+                        elif [ "${config.scheduler}" = "deadline" ] && grep -qw "mq-deadline" "${'$'}qDir/scheduler" 2>/dev/null; then
+                            echo "mq-deadline" > "${'$'}qDir/scheduler" 2>/dev/null || true
+                        elif [ "${config.scheduler}" = "mq-deadline" ] && grep -qw "deadline" "${'$'}qDir/scheduler" 2>/dev/null; then
+                            echo "deadline" > "${'$'}qDir/scheduler" 2>/dev/null || true
+                        fi
+                    fi
+                    [ -w "${'$'}qDir/rq_affinity" ] && echo ${config.rqAffinity} > "${'$'}qDir/rq_affinity" 2>/dev/null || true
+                    [ -w "${'$'}qDir/nr_requests" ] && echo ${config.nrRequests} > "${'$'}qDir/nr_requests" 2>/dev/null || true
+                    [ -w "${'$'}qDir/add_random" ] && echo 0 > "${'$'}qDir/add_random" 2>/dev/null || true
+                    [ -w "${'$'}qDir/rotational" ] && echo 0 > "${'$'}qDir/rotational" 2>/dev/null || true
+                    [ -w "${'$'}qDir/nomerges" ] && echo 0 > "${'$'}qDir/nomerges" 2>/dev/null || true
+                    [ -w "${'$'}qDir/iostats" ] && echo 0 > "${'$'}qDir/iostats" 2>/dev/null || true
+                    if [ -w "${'$'}qDir/max_sectors_kb" ] && [ -r "${'$'}qDir/max_hw_sectors_kb" ]; then
+                        _hwMax=${'$'}(cat "${'$'}qDir/max_hw_sectors_kb" 2>/dev/null | tr -d '\r\n')
+                        _tgtMax=${config.maxSectorsKb}
+                        if [ -n "${'$'}_hwMax" ] && [ "${'$'}_hwMax" -gt 0 ] 2>/dev/null; then
+                            [ "${'$'}_hwMax" -lt "${'$'}_tgtMax" ] && _tgtMax="${'$'}_hwMax"
+                            echo "${'$'}_tgtMax" > "${'$'}qDir/max_sectors_kb" 2>/dev/null || true
+                        fi
+                    fi
+                    [ -w "${'$'}qDir/wbt_lat_usec" ] && echo 2000 > "${'$'}qDir/wbt_lat_usec" 2>/dev/null || true
+                    if [ -d "${'$'}qDir/iosched" ]; then
+                        [ -w "${'$'}qDir/iosched/read_expire" ] && echo $readExpire > "${'$'}qDir/iosched/read_expire" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/write_expire" ] && echo 5000 > "${'$'}qDir/iosched/write_expire" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/writes_starved" ] && echo 16 > "${'$'}qDir/iosched/writes_starved" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/fifo_batch" ] && echo 32 > "${'$'}qDir/iosched/fifo_batch" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/front_merges" ] && echo 1 > "${'$'}qDir/iosched/front_merges" 2>/dev/null || true
+                    fi
+                fi
+                [ -w "${'$'}bdiRa" ] && echo ${config.readAheadKb} > "${'$'}bdiRa" 2>/dev/null || true
+                for fdir in /sys/fs/f2fs/${cleanDisk}*; do
+                    [ -d "${'$'}fdir" ] || continue
+                    [ -w "${'$'}fdir/ram_thresh" ] && echo 10 > "${'$'}fdir/ram_thresh" 2>/dev/null || true
+                    [ -w "${'$'}fdir/readdir_ra" ] && echo 1 > "${'$'}fdir/readdir_ra" 2>/dev/null || true
+                done
+                [ -w /proc/sys/vm/vfs_cache_pressure ] && echo ${config.vfsCachePressure} > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
+            """.trimIndent()
+            RootShell.exec(applyScript)
 
-            // 1. Set read_ahead_kb
-            RootShell.exec("echo ${config.readAheadKb} > $queueDir/read_ahead_kb 2>/dev/null")
-            RootShell.exec("[ -w \"/sys/class/block/$cleanDisk/bdi/read_ahead_kb\" ] && echo ${config.readAheadKb} > \"/sys/class/block/$cleanDisk/bdi/read_ahead_kb\" 2>/dev/null")
-
-            // 2. Set scheduler
-            if (config.scheduler.isNotBlank()) {
-                RootShell.exec("echo \"${config.scheduler}\" > $queueDir/scheduler 2>/dev/null")
-            }
-
-            // 3. Set rq_affinity
-            RootShell.exec("echo ${config.rqAffinity} > $queueDir/rq_affinity 2>/dev/null")
-
-            // 4. Set nr_requests
-            RootShell.exec("echo ${config.nrRequests} > $queueDir/nr_requests 2>/dev/null")
-
-            // 5. Flash queue optimizations: disable random entropy overhead and rotational flag
-            RootShell.exec("echo 0 > $queueDir/add_random 2>/dev/null")
-            RootShell.exec("echo 0 > $queueDir/rotational 2>/dev/null")
-            RootShell.exec("echo 0 > $queueDir/nomerges 2>/dev/null")
-
-            // 6. Set VFS cache pressure
-            RootShell.exec("echo ${config.vfsCachePressure} > /proc/sys/vm/vfs_cache_pressure 2>/dev/null")
-
-            // 7. Persist to module config.conf if requested
+            // Persist to module config.conf if requested
             if (config.isBootPersistent) {
                 val script = """
                     cfgFile="/data/adb/modules/MountX/config.conf"
@@ -4258,6 +4287,8 @@ __MX_SM_DETACH__
                         grep -q "^RQ_AFFINITY=" "${'$'}cfgFile" && sed -i "s/^RQ_AFFINITY=.*/RQ_AFFINITY=${config.rqAffinity}/" "${'$'}cfgFile" || echo "RQ_AFFINITY=${config.rqAffinity}" >> "${'$'}cfgFile"
                         grep -q "^NR_REQUESTS=" "${'$'}cfgFile" && sed -i "s/^NR_REQUESTS=.*/NR_REQUESTS=${config.nrRequests}/" "${'$'}cfgFile" || echo "NR_REQUESTS=${config.nrRequests}" >> "${'$'}cfgFile"
                         grep -q "^VFS_CACHE_PRESSURE=" "${'$'}cfgFile" && sed -i "s/^VFS_CACHE_PRESSURE=.*/VFS_CACHE_PRESSURE=${config.vfsCachePressure}/" "${'$'}cfgFile" || echo "VFS_CACHE_PRESSURE=${config.vfsCachePressure}" >> "${'$'}cfgFile"
+                        grep -q "^MAX_SECTORS_KB=" "${'$'}cfgFile" && sed -i "s/^MAX_SECTORS_KB=.*/MAX_SECTORS_KB=${config.maxSectorsKb}/" "${'$'}cfgFile" || echo "MAX_SECTORS_KB=${config.maxSectorsKb}" >> "${'$'}cfgFile"
+                        grep -q "^CONFIG_SCHEMA=" "${'$'}cfgFile" && sed -i "s/^CONFIG_SCHEMA=.*/CONFIG_SCHEMA=2/" "${'$'}cfgFile" || echo "CONFIG_SCHEMA=2" >> "${'$'}cfgFile"
                     fi
                 """.trimIndent()
                 RootShell.exec(script)

@@ -882,34 +882,15 @@ class StorageViewModel @Inject constructor(
             val current = _diskIoConfig.value ?: DiskIoConfig()
             val available = current.availableSchedulers
 
-            // Intelligent scheduler selection based on device kernel capability
-            val targetScheduler = when (preset) {
-                IoPreset.GAMING_ULTRA -> {
-                    when {
-                        available.any { it.equals("none", ignoreCase = true) } -> "none"
-                        available.any { it.equals("noop", ignoreCase = true) } -> "noop"
-                        available.any { it.equals("mq-deadline", ignoreCase = true) } -> "mq-deadline"
-                        available.any { it.equals("deadline", ignoreCase = true) } -> "deadline"
-                        else -> available.firstOrNull() ?: current.scheduler
-                    }
+            val targetScheduler = if (preset == IoPreset.DEFAULT_SYSTEM) {
+                val baselineSched = appPreferences.baselineScheduler.first()
+                if (baselineSched.isNotBlank() && available.any { it.equals(baselineSched, ignoreCase = true) }) {
+                    baselineSched
+                } else {
+                    preset.resolveScheduler(available, current.scheduler)
                 }
-                IoPreset.BALANCED -> {
-                    when {
-                        available.any { it.equals("mq-deadline", ignoreCase = true) } -> "mq-deadline"
-                        available.any { it.equals("deadline", ignoreCase = true) } -> "deadline"
-                        available.any { it.equals("cfq", ignoreCase = true) } -> "cfq"
-                        available.any { it.equals("kyber", ignoreCase = true) } -> "kyber"
-                        else -> available.firstOrNull() ?: current.scheduler
-                    }
-                }
-                IoPreset.DEFAULT_SYSTEM -> {
-                    val baselineSched = appPreferences.baselineScheduler.first()
-                    if (baselineSched.isNotBlank() && available.any { it.equals(baselineSched, ignoreCase = true) }) {
-                        baselineSched
-                    } else {
-                        available.firstOrNull() ?: current.scheduler
-                    }
-                }
+            } else {
+                preset.resolveScheduler(available, current.scheduler)
             }
 
             val targetReadAhead = if (preset == IoPreset.DEFAULT_SYSTEM) {
@@ -923,7 +904,9 @@ class StorageViewModel @Inject constructor(
                 scheduler = targetScheduler,
                 rqAffinity = preset.rqAffinity,
                 nrRequests = preset.nrRequests,
-                vfsCachePressure = preset.vfsCachePressure
+                vfsCachePressure = preset.vfsCachePressure,
+                maxSectorsKb = preset.maxSectorsKb,
+                isBootPersistent = preset != IoPreset.DEFAULT_SYSTEM
             )
             appPreferences.setIoPreset(preset.name)
             applyDiskIoConfig(disk, updated)

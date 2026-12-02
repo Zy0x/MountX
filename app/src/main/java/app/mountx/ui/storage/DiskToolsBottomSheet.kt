@@ -334,8 +334,8 @@ private fun DiskToolsHubView(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 1. I/O Speed Booster Tile
-        val currentRa = ioConfig?.readAheadKb ?: 2048
-        val currentSched = ioConfig?.scheduler ?: "none"
+        val currentRa = ioConfig?.readAheadKb ?: 256
+        val currentSched = ioConfig?.scheduler ?: "mq-deadline"
         CyberMenuTile(
             icon = Icons.Default.Speed,
             iconTint = boosterColor,
@@ -576,7 +576,7 @@ private fun DiskIoBoosterSubPage(
     var selectedScheduler by remember(ioConfig) { mutableStateOf(currentConfig.scheduler) }
     var isPersistent by remember(ioConfig) { mutableStateOf(currentConfig.isBootPersistent) }
 
-    val readAheadOptions = listOf(128, 512, 1024, 2048, 4096)
+    val readAheadOptions = listOf(64, 128, 256, 512, 1024, 2048)
 
     Column(
         modifier = Modifier
@@ -598,35 +598,29 @@ private fun DiskIoBoosterSubPage(
         ) {
             IoPreset.entries.forEach { preset ->
                 val isActive = selectedReadAhead == preset.readAheadKb
+                val presetText = when (preset) {
+                    IoPreset.GAMING_ULTRA -> stringResource(R.string.storage_io_preset_gaming)
+                    IoPreset.BALANCED -> stringResource(R.string.storage_io_preset_balanced)
+                    IoPreset.DEFAULT_SYSTEM -> stringResource(R.string.storage_io_preset_default)
+                }
                 CenteredSegmentedPill(
                     selected = isActive,
                     onClick = {
                         // Only populate state — user still needs to press Apply button
                         selectedReadAhead = preset.readAheadKb
-                        // Pick best matching scheduler from available list or fall back to "none"
-                        selectedScheduler = when (preset) {
-                            IoPreset.GAMING_ULTRA -> currentConfig.availableSchedulers
-                                .firstOrNull { it == "deadline" || it == "mq-deadline" }
-                                ?: currentConfig.availableSchedulers.firstOrNull()
-                                ?: selectedScheduler
-                            IoPreset.BALANCED -> currentConfig.availableSchedulers
-                                .firstOrNull { it == "cfq" || it == "bfq" }
-                                ?: currentConfig.availableSchedulers.firstOrNull()
-                                ?: selectedScheduler
-                            IoPreset.DEFAULT_SYSTEM -> currentConfig.availableSchedulers
-                                .firstOrNull { it == "none" || it == "noop" }
-                                ?: currentConfig.availableSchedulers.firstOrNull()
-                                ?: selectedScheduler
-                        }
+                        selectedScheduler = preset.resolveScheduler(
+                            currentConfig.availableSchedulers,
+                            selectedScheduler
+                        )
                         isPersistent = preset != IoPreset.DEFAULT_SYSTEM
                     },
-                    text = preset.label,
+                    text = presetText,
                     activeColor = activePresetColor,
                     isDark = isDark,
                     fontSize = 11.sp,
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(36.dp)
                 )
             }
         }
@@ -641,7 +635,9 @@ private fun DiskIoBoosterSubPage(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             readAheadOptions.forEach { kb ->
@@ -654,8 +650,8 @@ private fun DiskIoBoosterSubPage(
                     isDark = isDark,
                     fontSize = 11.sp,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(32.dp)
+                        .widthIn(min = 52.dp)
+                        .height(34.dp)
                 )
             }
         }
@@ -669,7 +665,7 @@ private fun DiskIoBoosterSubPage(
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(6.dp))
-        val schedulers = currentConfig.availableSchedulers.ifEmpty { listOf("noop", "deadline", "cfq") }
+        val schedulers = currentConfig.availableSchedulers.ifEmpty { listOf("mq-deadline", "bfq", "none") }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -724,6 +720,7 @@ private fun DiskIoBoosterSubPage(
                     currentConfig.copy(
                         readAheadKb = selectedReadAhead,
                         scheduler = selectedScheduler,
+                        maxSectorsKb = IoPreset.recommendedMaxSectorsKb(selectedReadAhead),
                         isBootPersistent = isPersistent
                     )
                 )

@@ -96,15 +96,15 @@ class AppPreferences @Inject constructor(
     }
 
     val ioPreset: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_IO_PRESET] ?: "GAMING_ULTRA"
+        prefs[KEY_IO_PRESET] ?: "BALANCED"
     }
 
     val ioReadAheadKb: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[KEY_IO_READ_AHEAD_KB] ?: 2048
+        prefs[KEY_IO_READ_AHEAD_KB] ?: 256
     }
 
     val ioScheduler: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_IO_SCHEDULER] ?: "none"
+        prefs[KEY_IO_SCHEDULER] ?: "mq-deadline"
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

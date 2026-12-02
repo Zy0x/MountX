@@ -357,4 +357,38 @@ class MountPointTest {
             )
         )
     }
+
+    @Test
+    fun testOptimalIoPresetAndDefaultConfig() {
+        val defaultCfg = app.mountx.data.model.DiskIoConfig()
+        assertEquals(256, defaultCfg.readAheadKb)
+        assertEquals("mq-deadline", defaultCfg.scheduler)
+        assertEquals(2, defaultCfg.rqAffinity)
+        assertEquals(128, defaultCfg.nrRequests)
+        assertEquals(50, defaultCfg.vfsCachePressure)
+        assertEquals(256, defaultCfg.maxSectorsKb)
+
+        assertEquals(64, app.mountx.data.model.IoPreset.GAMING_ULTRA.readAheadKb)
+        assertEquals(128, app.mountx.data.model.IoPreset.GAMING_ULTRA.maxSectorsKb)
+        assertEquals(256, app.mountx.data.model.IoPreset.GAMING_ULTRA.nrRequests)
+        assertEquals(256, app.mountx.data.model.IoPreset.BALANCED.readAheadKb)
+        assertEquals(256, app.mountx.data.model.IoPreset.BALANCED.maxSectorsKb)
+
+        assertEquals(128, app.mountx.data.model.IoPreset.recommendedMaxSectorsKb(64))
+        assertEquals(256, app.mountx.data.model.IoPreset.recommendedMaxSectorsKb(256))
+    }
+
+    @Test
+    fun testKernelAgnosticSchedulerResolution() {
+        val scheds419 = listOf("mq-deadline", "kyber", "ssg", "bfq", "none")
+        val schedsLegacy = listOf("noop", "deadline", "cfq")
+        val schedsNoneOnly = listOf("none")
+
+        assertEquals("mq-deadline", app.mountx.data.model.IoPreset.GAMING_ULTRA.resolveScheduler(scheds419))
+        assertEquals("mq-deadline", app.mountx.data.model.IoPreset.BALANCED.resolveScheduler(scheds419))
+        assertEquals("deadline", app.mountx.data.model.IoPreset.GAMING_ULTRA.resolveScheduler(schedsLegacy))
+        assertEquals("deadline", app.mountx.data.model.IoPreset.BALANCED.resolveScheduler(schedsLegacy))
+        assertEquals("none", app.mountx.data.model.IoPreset.GAMING_ULTRA.resolveScheduler(schedsNoneOnly))
+        assertEquals("noop", app.mountx.data.model.IoPreset.DEFAULT_SYSTEM.resolveScheduler(schedsLegacy))
+    }
 }

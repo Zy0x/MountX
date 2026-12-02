@@ -148,13 +148,14 @@ I/O Booster applies kernel block queue optimizations at boot to improve MicroSD 
 
 | Parameter | Default Value | Effect |
 |---|---|---|
-| `READ_AHEAD_KB` | 2048 | Increases sequential read buffer |
-| `IO_SCHEDULER` | none | Bypasses the scheduler queue for low-latency |
-| `RQ_AFFINITY` | 2 | Pins I/O requests to performance CPU cores |
-| `NR_REQUESTS` | 256 | Increases request queue depth |
-| `VFS_CACHE_PRESSURE` | 20 | Retains more filesystem cache in RAM |
+| `READ_AHEAD_KB` | 256 | Balanced MicroSD prefetch (use `64` for Gaming Low-Latency, `512` for bulk copy; avoids `2048` read amplification) |
+| `IO_SCHEDULER` | mq-deadline | Prioritizes foreground reads over background writes (`read_expire=10`, auto-maps to `deadline` on Linux `<4.19`) |
+| `RQ_AFFINITY` | 2 | Completes I/O requests on high-throughput CPU cores |
+| `NR_REQUESTS` | 128 | Balanced request queue depth without bufferbloat (`256` on Gaming Ultra) |
+| `MAX_SECTORS_KB` | 256 | Caps DMA transfer burst (`128` on Gaming) to prevent bus stalls & SD voltage droop |
+| `VFS_CACHE_PRESSURE` | 50 | Retains balanced filesystem dentry/inode cache in RAM |
 
-These values are applied by the module's boot service. You can toggle I/O Booster on or off in **Settings → I/O Booster** without reflashing the module.
+These values are applied by the module's boot service alongside low-overhead queue optimizations (`iostats=0`, `wbt_lat_usec=2000`, F2FS `ram_thresh=10` & `readdir_ra=1`). You can adjust presets (`Gaming Ultra 64 KB`, `Balanced 256 KB`, `Default`) or toggle I/O Booster in **Disk Performance & Tools → I/O Speed Booster** without reflashing the module.
 
 ---
 

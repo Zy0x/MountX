@@ -100,8 +100,8 @@ object ToolchainManager {
     }
 
     /**
-     * Optimizes the storage block device queue parameters for ultra-fast sequential read/write
-     * streaming (2048 KB read-ahead, zero request merging overhead, low-latency I/O scheduler).
+     * Optimizes the storage block device queue parameters for balanced low-latency and sequential
+     * streaming (256 KB read-ahead, zero iostats overhead, deadline/mq-deadline I/O scheduler).
      */
     suspend fun optimizeBlockDeviceQueue(blockDev: String) = withContext(Dispatchers.IO) {
         try {
@@ -115,20 +115,28 @@ object ToolchainManager {
             if (diskName.isBlank()) return@withContext
 
             val queuePath = "/sys/block/$diskName/queue"
+            val bdiPath = "/sys/class/block/$diskName/bdi/read_ahead_kb"
             val tuneScript = """
                 if [ -d "$queuePath" ]; then
-                    echo 2048 > $queuePath/read_ahead_kb 2>/dev/null
-                    echo 0 > $queuePath/nomerges 2>/dev/null
-                    for s in mq-deadline kyber bfq none; do
-                        if grep -q "\[${'$'}s\]" $queuePath/scheduler 2>/dev/null || grep -qw "${'$'}s" $queuePath/scheduler 2>/dev/null; then
-                            echo "${'$'}s" > $queuePath/scheduler 2>/dev/null
+                    [ -w "$queuePath/read_ahead_kb" ] && echo 256 > "$queuePath/read_ahead_kb" 2>/dev/null
+                    [ -w "$bdiPath" ] && echo 256 > "$bdiPath" 2>/dev/null
+                    [ -w "$queuePath/nomerges" ] && echo 0 > "$queuePath/nomerges" 2>/dev/null
+                    [ -w "$queuePath/iostats" ] && echo 0 > "$queuePath/iostats" 2>/dev/null
+                    for s in mq-deadline deadline kyber bfq none; do
+                        if grep -q "\[${'$'}s\]" "$queuePath/scheduler" 2>/dev/null || grep -qw "${'$'}s" "$queuePath/scheduler" 2>/dev/null; then
+                            echo "${'$'}s" > "$queuePath/scheduler" 2>/dev/null
                             break
                         fi
                     done
+                    if [ -d "$queuePath/iosched" ]; then
+                        [ -w "$queuePath/iosched/read_expire" ] && echo 10 > "$queuePath/iosched/read_expire" 2>/dev/null
+                        [ -w "$queuePath/iosched/write_expire" ] && echo 5000 > "$queuePath/iosched/write_expire" 2>/dev/null
+                        [ -w "$queuePath/iosched/fifo_batch" ] && echo 32 > "$queuePath/iosched/fifo_batch" 2>/dev/null
+                    fi
                 fi
             """.trimIndent()
             RootShell.exec(tuneScript)
-            AppLogger.info("ToolchainManager", "Block device queue optimized for $diskName (2MB read_ahead_kb)")
+            AppLogger.info("ToolchainManager", "Block device queue optimized for $diskName (256KB read_ahead_kb)")
         } catch (e: Exception) {
             AppLogger.warn("ToolchainManager", "Failed to optimize block device queue for $blockDev: ${e.message}")
         }

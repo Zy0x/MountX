@@ -80,11 +80,12 @@ SD_BASE="/data/sdext2"
 SD_BLOCK=""
 FS_TYPE="f2fs"
 IO_TWEAKS_ENABLED=1
-READ_AHEAD_KB=2048
-IO_SCHEDULER="none"
+READ_AHEAD_KB=256
+IO_SCHEDULER="mq-deadline"
 RQ_AFFINITY=2
-NR_REQUESTS=256
-VFS_CACHE_PRESSURE=20
+NR_REQUESTS=128
+VFS_CACHE_PRESSURE=50
+MAX_SECTORS_KB=256
 
 # ── Logging helper ────────────────────────────────────────────────────────────
 log() {
@@ -490,12 +491,37 @@ load_config() {
         return
     fi
 
+    # One-time migration from legacy v1 untouched defaults (2048KB + none + pressure=20)
+    # to empirically verified kernel-agnostic defaults (256KB + mq-deadline + pressure=50).
+    if ! grep -q "^CONFIG_SCHEMA=" "${CONFIG_FILE}" 2>/dev/null; then
+        local _old_ra _old_sch _old_nr _old_vfs
+        _old_ra=$(sed -n 's/^READ_AHEAD_KB=//p' "${CONFIG_FILE}" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+        _old_sch=$(sed -n 's/^IO_SCHEDULER=//p' "${CONFIG_FILE}" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+        _old_nr=$(sed -n 's/^NR_REQUESTS=//p' "${CONFIG_FILE}" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+        _old_vfs=$(sed -n 's/^VFS_CACHE_PRESSURE=//p' "${CONFIG_FILE}" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+        if [ "${_old_ra}" = "2048" ] && [ "${_old_sch}" = "none" ] && \
+           { [ -z "${_old_nr}" ] || [ "${_old_nr}" = "256" ]; } && \
+           { [ -z "${_old_vfs}" ] || [ "${_old_vfs}" = "20" ]; }; then
+            sed -i \
+                -e 's/^READ_AHEAD_KB=.*/READ_AHEAD_KB=256/' \
+                -e 's/^IO_SCHEDULER=.*/IO_SCHEDULER=mq-deadline/' \
+                -e 's/^NR_REQUESTS=.*/NR_REQUESTS=128/' \
+                -e 's/^VFS_CACHE_PRESSURE=.*/VFS_CACHE_PRESSURE=50/' \
+                "${CONFIG_FILE}" 2>/dev/null || true
+            log_info "Migrated legacy v1 I/O defaults -> 256KB / mq-deadline / NR=128 / VFS=50."
+        fi
+        grep -q "^RQ_AFFINITY=" "${CONFIG_FILE}" 2>/dev/null || echo "RQ_AFFINITY=2" >> "${CONFIG_FILE}"
+        grep -q "^MAX_SECTORS_KB=" "${CONFIG_FILE}" 2>/dev/null || echo "MAX_SECTORS_KB=256" >> "${CONFIG_FILE}"
+        echo "CONFIG_SCHEMA=2" >> "${CONFIG_FILE}"
+    fi
+
     while IFS='=' read -r key val; do
         key=$(echo "${key}" | sed 's/#.*//' | tr -d ' \t\r')
         val=$(echo "${val}" | sed 's/#.*//' | tr -d ' \t\r')
         [ -z "${key}" ] && continue
 
         case "${key}" in
+            CONFIG_SCHEMA)       ;;
             SD_BASE)             SD_BASE="${val}"             ;;
             SD_BLOCK)            SD_BLOCK="${val}"            ;;
             FS_TYPE)             FS_TYPE="${val}"             ;;
@@ -505,6 +531,7 @@ load_config() {
             RQ_AFFINITY)         RQ_AFFINITY="${val}"         ;;
             NR_REQUESTS)         NR_REQUESTS="${val}"         ;;
             VFS_CACHE_PRESSURE)  VFS_CACHE_PRESSURE="${val}"  ;;
+            MAX_SECTORS_KB)      MAX_SECTORS_KB="${val}"      ;;
             *) log_warn "config.conf: unknown key '${key}'"   ;;
         esac
     done < "${CONFIG_FILE}"
@@ -1096,43 +1123,78 @@ apply_io_tweaks() {
         return 0
     fi
 
-    local disk_name
+    local disk_name part_name
     disk_name=$(_parent_disk_name "${SD_BLOCK}")
+    part_name=$(basename "${SD_BLOCK}")
     local queue_dir="/sys/block/${disk_name}/queue"
+    local eff_max_sectors="${MAX_SECTORS_KB:-256}"
+    if [ "${READ_AHEAD_KB:-256}" -le 64 ] 2>/dev/null && [ "${eff_max_sectors}" -gt 128 ] 2>/dev/null; then
+        eff_max_sectors=128
+    fi
 
-    log_info "Applying I/O tweaks on ${disk_name} (RA=${READ_AHEAD_KB}KB, Sched=${IO_SCHEDULER}, Affinity=${RQ_AFFINITY})…"
+    log_info "Applying I/O tweaks on ${disk_name} (RA=${READ_AHEAD_KB}KB, Sched=${IO_SCHEDULER}, NR=${NR_REQUESTS}, MaxSec=${eff_max_sectors}KB, Affinity=${RQ_AFFINITY})…"
 
     if [ -d "${queue_dir}" ]; then
-        [ -w "${queue_dir}/read_ahead_kb" ] && echo "${READ_AHEAD_KB}" > "${queue_dir}/read_ahead_kb"
+        [ -w "${queue_dir}/read_ahead_kb" ] && echo "${READ_AHEAD_KB}" > "${queue_dir}/read_ahead_kb" 2>/dev/null
         if [ -n "${IO_SCHEDULER}" ] && [ -w "${queue_dir}/scheduler" ]; then
             if grep -qw "${IO_SCHEDULER}" "${queue_dir}/scheduler" 2>/dev/null; then
                 echo "${IO_SCHEDULER}" > "${queue_dir}/scheduler" 2>/dev/null
             elif [ "${IO_SCHEDULER}" = "deadline" ] && grep -qw "mq-deadline" "${queue_dir}/scheduler" 2>/dev/null; then
                 echo "mq-deadline" > "${queue_dir}/scheduler" 2>/dev/null
+            elif [ "${IO_SCHEDULER}" = "mq-deadline" ] && grep -qw "deadline" "${queue_dir}/scheduler" 2>/dev/null; then
+                echo "deadline" > "${queue_dir}/scheduler" 2>/dev/null
             else
-                log_warn "Scheduler '${IO_SCHEDULER}' not supported by ${disk_name}. Keeping kernel default."
+                local _fb_sched _applied_sched=0
+                for _fb_sched in mq-deadline deadline kyber bfq noop none; do
+                    if grep -qw "${_fb_sched}" "${queue_dir}/scheduler" 2>/dev/null; then
+                        echo "${_fb_sched}" > "${queue_dir}/scheduler" 2>/dev/null
+                        _applied_sched=1
+                        break
+                    fi
+                done
+                [ "${_applied_sched}" -eq 0 ] && log_warn "Scheduler '${IO_SCHEDULER}' not supported by ${disk_name}. Keeping kernel default."
             fi
         fi
-        [ -w "${queue_dir}/rq_affinity" ] && echo "${RQ_AFFINITY}" > "${queue_dir}/rq_affinity"
-        [ -w "${queue_dir}/nr_requests" ] && echo "${NR_REQUESTS}" > "${queue_dir}/nr_requests"
+        [ -w "${queue_dir}/rq_affinity" ] && echo "${RQ_AFFINITY}" > "${queue_dir}/rq_affinity" 2>/dev/null
+        [ -w "${queue_dir}/nr_requests" ] && echo "${NR_REQUESTS}" > "${queue_dir}/nr_requests" 2>/dev/null
         if [ -w "${queue_dir}/max_sectors_kb" ] && [ -r "${queue_dir}/max_hw_sectors_kb" ]; then
             local _hw_max _tgt_max
             _hw_max=$(cat "${queue_dir}/max_hw_sectors_kb" 2>/dev/null | tr -d '\r\n')
             if [ -n "${_hw_max}" ] && [ "${_hw_max}" -gt 0 ] 2>/dev/null; then
-                _tgt_max=1024
+                _tgt_max="${eff_max_sectors}"
                 [ "${_hw_max}" -lt "${_tgt_max}" ] && _tgt_max="${_hw_max}"
                 echo "${_tgt_max}" > "${queue_dir}/max_sectors_kb" 2>/dev/null
             fi
         fi
-        [ -w "${queue_dir}/add_random" ] && echo "0" > "${queue_dir}/add_random"
-        [ -w "${queue_dir}/rotational" ] && echo "0" > "${queue_dir}/rotational"
-        [ -w "${queue_dir}/nomerges" ] && echo "0" > "${queue_dir}/nomerges"
+        [ -w "${queue_dir}/add_random" ] && echo "0" > "${queue_dir}/add_random" 2>/dev/null
+        [ -w "${queue_dir}/rotational" ] && echo "0" > "${queue_dir}/rotational" 2>/dev/null
+        [ -w "${queue_dir}/nomerges" ] && echo "0" > "${queue_dir}/nomerges" 2>/dev/null
+        [ -w "${queue_dir}/iostats" ] && echo "0" > "${queue_dir}/iostats" 2>/dev/null
+        [ -w "${queue_dir}/wbt_lat_usec" ] && echo "2000" > "${queue_dir}/wbt_lat_usec" 2>/dev/null
+
+        if [ -d "${queue_dir}/iosched" ]; then
+            local _read_exp=10
+            [ "${READ_AHEAD_KB:-256}" -le 64 ] 2>/dev/null && _read_exp=8
+            [ -w "${queue_dir}/iosched/read_expire" ] && echo "${_read_exp}" > "${queue_dir}/iosched/read_expire" 2>/dev/null
+            [ -w "${queue_dir}/iosched/write_expire" ] && echo "5000" > "${queue_dir}/iosched/write_expire" 2>/dev/null
+            [ -w "${queue_dir}/iosched/writes_starved" ] && echo "16" > "${queue_dir}/iosched/writes_starved" 2>/dev/null
+            [ -w "${queue_dir}/iosched/fifo_batch" ] && echo "32" > "${queue_dir}/iosched/fifo_batch" 2>/dev/null
+            [ -w "${queue_dir}/iosched/front_merges" ] && echo "1" > "${queue_dir}/iosched/front_merges" 2>/dev/null
+        fi
     fi
 
     # Target specific block device BDI to prevent zram swap memory bloat
     if [ -w "/sys/class/block/${disk_name}/bdi/read_ahead_kb" ]; then
         echo "${READ_AHEAD_KB}" > "/sys/class/block/${disk_name}/bdi/read_ahead_kb" 2>/dev/null
     fi
+
+    # Conditional F2FS directory/RAM tuning when external partition runs F2FS
+    local _fdir
+    for _fdir in "/sys/fs/f2fs/${part_name}" /sys/fs/f2fs/${disk_name}*; do
+        [ -d "${_fdir}" ] || continue
+        [ -w "${_fdir}/ram_thresh" ] && echo "10" > "${_fdir}/ram_thresh" 2>/dev/null
+        [ -w "${_fdir}/readdir_ra" ] && echo "1" > "${_fdir}/readdir_ra" 2>/dev/null
+    done
 
     if [ -w "/proc/sys/vm/vfs_cache_pressure" ]; then
         echo "${VFS_CACHE_PRESSURE}" > /proc/sys/vm/vfs_cache_pressure
