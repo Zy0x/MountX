@@ -103,7 +103,7 @@ chmod 777 /data/sdext2 2>/dev/null
 
 # 6. Zero-Residue Policy: Purge Installation Files & Residual Artifacts
 ui_print "- Purging installation residue (Zero-Residue Policy)..."
-rm -rf "$MODPATH/META-INF" 2>/dev/null || true
+rm -rf "$MODPATH/META-INF" "$MODPATH/webroot" 2>/dev/null || true
 [ "${APK_PENDING_REBOOT:-0}" -eq 0 ] && rm -f "$MODPATH/MountX.apk" 2>/dev/null || true
 rm -f /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true
 rm -rf /data/adb/modules/Mountify /data/adb/modules_update/Mountify 2>/dev/null || true

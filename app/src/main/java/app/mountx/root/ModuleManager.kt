@@ -124,7 +124,7 @@ object ModuleManager {
                 [ -f /data/local/tmp/mountx_game.bak ] && { cp -f /data/local/tmp/mountx_game.bak "$MODULE_DIR/gamelist.conf"; rm -f /data/local/tmp/mountx_game.bak; } || true
 
                 # 3. Zero-Residue Policy: Purge installation-only files and legacy artifacts
-                rm -rf $MODULE_DIR/META-INF 2>/dev/null || true
+                rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot 2>/dev/null || true
                 rm -f $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk 2>/dev/null || true
                 rm -rf /data/adb/modules/Mountify /data/adb/modules_update/Mountify 2>/dev/null || true
                 rm -f /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true
@@ -133,10 +133,6 @@ object ModuleManager {
                 chmod -R 755 $MODULE_DIR
                 chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png 2>/dev/null || true
                 chmod 755 $MODULE_DIR/service.sh $MODULE_DIR/uninstall.sh $MODULE_DIR/post-fs-data.sh $MODULE_DIR/action.sh 2>/dev/null || true
-                if [ -d "$MODULE_DIR/webroot" ]; then
-                    chmod 755 "$MODULE_DIR/webroot" 2>/dev/null || true
-                    chmod 644 "$MODULE_DIR/webroot"/* 2>/dev/null || true
-                fi
                 if [ -d "$MODULE_DIR/bin" ]; then
                     chmod -R 755 "$MODULE_DIR/bin" 2>/dev/null || true
                     if [ -f "$MODULE_DIR/bin/busybox" ]; then
@@ -229,19 +225,19 @@ object ModuleManager {
             val binExists = RootShell.exists("$MODULE_DIR/bin/busybox") &&
                 RootShell.exists("$MODULE_DIR/post-fs-data.sh") &&
                 RootShell.exists("$MODULE_DIR/service.sh") &&
-                RootShell.exists("$MODULE_DIR/action.sh") &&
-                RootShell.exists("$MODULE_DIR/webroot/index.html")
+                RootShell.exists("$MODULE_DIR/action.sh")
             val hasInstallerResidue = RootShell.exists("$MODULE_DIR/customize.sh") ||
                 RootShell.exists("$MODULE_DIR/META-INF") ||
-                RootShell.exists("$MODULE_DIR/MountX.apk")
+                RootShell.exists("$MODULE_DIR/MountX.apk") ||
+                RootShell.exists("$MODULE_DIR/webroot")
 
             if (hasInstallerResidue) {
                 AppLogger.info(TAG, "Purging legacy installer residue from module directory (Zero-Residue Policy)")
-                RootShell.exec("rm -rf $MODULE_DIR/META-INF $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true")
+                RootShell.exec("rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true")
             }
 
             // Sync script edits even without versionCode bump, but NEVER downgrade a newer flashed module.
-            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh", "webroot/index.html")
+            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh")
             val bundledSizes = if (installedVersionCode <= currentVersionCode) {
                 trackedScripts.associateWith { script ->
                     runCatching {
