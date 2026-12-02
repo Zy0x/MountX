@@ -132,6 +132,7 @@ _mx_busybox() {
     fi
     [ -n "${_MX_BB_CACHED}" ] && echo "${_MX_BB_CACHED}"
 }
+_MX_BB_CACHED=$(_mx_busybox)
 
 mx_make_rprivate() {
     local _p="${1%/}"
@@ -791,21 +792,11 @@ _resolve_monitored_blk_dev() {
     echo ""
 }
 
-_mx_busybox_bin() {
-    if [ -x "${MODULE_DIR}/bin/busybox" ]; then
-        echo "${MODULE_DIR}/bin/busybox"
-    elif [ -x "/dev/mountx_bin/busybox" ]; then
-        echo "/dev/mountx_bin/busybox"
-    elif command -v busybox >/dev/null 2>&1; then
-        command -v busybox
-    fi
-}
-
 # Per-mount read-only / read-write + exec via busybox so parent F2FS/ext4 superblock never flips global RO.
 _mx_bind_remount_ro_exec() {
     local _tgt="$1"
     local _bb
-    _bb=$(_mx_busybox_bin)
+    _bb=$(_mx_busybox)
     if [ -n "${_bb}" ]; then
         "${_bb}" mount -o remount,ro,exec,bind "${_tgt}" 2>/dev/null && return 0
     fi
@@ -815,7 +806,7 @@ _mx_bind_remount_ro_exec() {
 _mx_bind_remount_rw_exec() {
     local _tgt="$1"
     local _bb
-    _bb=$(_mx_busybox_bin)
+    _bb=$(_mx_busybox)
     if [ -n "${_bb}" ]; then
         "${_bb}" mount -o remount,rw,exec,bind "${_tgt}" 2>/dev/null && return 0
     fi
@@ -2423,7 +2414,7 @@ __MX_PRIV_Z__
                 fi
                 # Mirror protected RO/exec APK + RW oat into Zygote/USAP namespaces without touching USAP signals
                 local _bb_bin
-                _bb_bin=$(_mx_busybox_bin)
+                _bb_bin=$(_mx_busybox)
                 for zpid in $(_mx_zygote_mnt_pids); do
                     [ ! -e "/proc/${zpid}/ns/mnt" ] && continue
                     if ! mx_is_mounted_in_pid "${zpid}" "${dst}"; then
