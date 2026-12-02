@@ -40,23 +40,21 @@ elif [ -f "$ZIPFILE" ]; then
     [ -f "$MODPATH/MountX.apk" ] && APK_FILE="$MODPATH/MountX.apk"
 fi
 
+APK_PENDING_REBOOT=0
 if [ -n "$APK_FILE" ] && [ -f "$APK_FILE" ]; then
     ui_print "- Installing companion app (MountX.apk)..."
     cp -f "$APK_FILE" /data/local/tmp/MountX_install.apk
-    pm install -r /data/local/tmp/MountX_install.apk >/dev/null 2>&1
-    if [ $? -eq 0 ]; then
+    chmod 644 /data/local/tmp/MountX_install.apk 2>/dev/null
+    pm install -r /data/local/tmp/MountX_install.apk >/dev/null 2>&1 || pm install /data/local/tmp/MountX_install.apk >/dev/null 2>&1
+    if [ $? -eq 0 ] && pm path app.mountx >/dev/null 2>&1; then
         ui_print "  [✓] MountX app installed successfully!"
+        rm -f "$APK_FILE"
     else
-        pm install /data/local/tmp/MountX_install.apk >/dev/null 2>&1
-        if [ $? -eq 0 ]; then
-            ui_print "  [✓] MountX app installed successfully!"
-        else
-            ui_print "  [!] Direct pm install failed. App package saved to /data/local/tmp/MountX_install.apk"
-        fi
+        APK_PENDING_REBOOT=1
+        ui_print "  [!] Package Manager unavailable now (e.g. recovery). Keeping MountX.apk for first-boot/WebUI install."
+        set_perm "$APK_FILE" 0 0 0644
     fi
     rm -f /data/local/tmp/MountX_install.apk
-    # Remove APK from module directory to save disk space
-    rm -f "$APK_FILE"
 fi
 
 # 4. Setup Permissions
@@ -64,6 +62,7 @@ ui_print "- Setting permissions..."
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 [ -f "$MODPATH/post-fs-data.sh" ] && set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
+[ -f "$MODPATH/action.sh" ] && set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 [ -f "$MODPATH/banner.png" ] && set_perm "$MODPATH/banner.png" 0 0 0644
 
@@ -105,7 +104,7 @@ chmod 777 /data/sdext2 2>/dev/null
 # 6. Zero-Residue Policy: Purge Installation Files & Residual Artifacts
 ui_print "- Purging installation residue (Zero-Residue Policy)..."
 rm -rf "$MODPATH/META-INF" 2>/dev/null || true
-rm -f "$MODPATH/MountX.apk" 2>/dev/null || true
+[ "${APK_PENDING_REBOOT:-0}" -eq 0 ] && rm -f "$MODPATH/MountX.apk" 2>/dev/null || true
 rm -f /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true
 rm -rf /data/adb/modules/Mountify /data/adb/modules_update/Mountify 2>/dev/null || true
 rm -f "$MODPATH/customize.sh" 2>/dev/null || true

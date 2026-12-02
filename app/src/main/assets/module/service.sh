@@ -3435,6 +3435,20 @@ __MX_DETACH__
 # ── Safe-Uninstall Guard ──────────────────────────────────────────────────────
 check_safe_uninstall() {
     if ! pm path app.mountx >/dev/null 2>&1 && ! pm path app.mountx.debug >/dev/null 2>&1; then
+        # If module ZIP was flashed in recovery while pm was offline, install deferred MountX.apk now
+        if [ -f "${MODULE_DIR}/MountX.apk" ] && [ -s "${MODULE_DIR}/MountX.apk" ]; then
+            log_info "Detected deferred MountX.apk from offline/recovery flash. Installing companion app..."
+            local _tmp_apk="/data/local/tmp/MountX_boot_install.apk"
+            cp -f "${MODULE_DIR}/MountX.apk" "${_tmp_apk}" 2>/dev/null && chmod 644 "${_tmp_apk}" 2>/dev/null
+            if pm install -r "${_tmp_apk}" >/dev/null 2>&1 || pm install "${_tmp_apk}" >/dev/null 2>&1; then
+                rm -f "${_tmp_apk}" "${MODULE_DIR}/MountX.apk" 2>/dev/null || true
+                if pm path app.mountx >/dev/null 2>&1 || pm path app.mountx.debug >/dev/null 2>&1; then
+                    log_info "MountX companion app installed successfully on boot."
+                    return 0
+                fi
+            fi
+            rm -f "${_tmp_apk}" 2>/dev/null || true
+        fi
         log_warn "MountX app is not installed! Safe-Uninstall protocol triggered."
         for m in $(grep "${SD_BASE}" /proc/mounts 2>/dev/null | cut -d' ' -f2); do
             if [ "${m}" != "${SD_BASE}" ]; then

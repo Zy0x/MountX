@@ -73,11 +73,13 @@ jobs:
              release-output/MountX-v${{ steps.version.outputs.version }}.apk
           echo "✅ APK: MountX-v${{ steps.version.outputs.version }}.apk"
 
-      - name: Package Magisk Module Zip
+      - name: Package Magisk Module Zip (with Companion APK)
         run: |
-          cd module
-          zip -r ../release-output/MountX-Magisk-v${{ steps.version.outputs.version }}.zip ./*
-          cd ..
+          rm -rf module-pkg
+          cp -r module module-pkg
+          cp app/build/outputs/apk/release/app-release.apk module-pkg/MountX.apk
+          (cd module-pkg && zip -r ../release-output/MountX-Magisk-v${{ steps.version.outputs.version }}.zip ./*)
+          rm -rf module-pkg
           echo "✅ Module: MountX-Magisk-v${{ steps.version.outputs.version }}.zip"
 
       - name: Upload Release APK Artifact

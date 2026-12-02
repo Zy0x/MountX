@@ -132,7 +132,11 @@ object ModuleManager {
                 rm -f $MODULE_DIR/disable $MODULE_DIR/remove
                 chmod -R 755 $MODULE_DIR
                 chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png 2>/dev/null || true
-                chmod 755 $MODULE_DIR/service.sh $MODULE_DIR/uninstall.sh $MODULE_DIR/post-fs-data.sh 2>/dev/null || true
+                chmod 755 $MODULE_DIR/service.sh $MODULE_DIR/uninstall.sh $MODULE_DIR/post-fs-data.sh $MODULE_DIR/action.sh 2>/dev/null || true
+                if [ -d "$MODULE_DIR/webroot" ]; then
+                    chmod 755 "$MODULE_DIR/webroot" 2>/dev/null || true
+                    chmod 644 "$MODULE_DIR/webroot"/* 2>/dev/null || true
+                fi
                 if [ -d "$MODULE_DIR/bin" ]; then
                     chmod -R 755 "$MODULE_DIR/bin" 2>/dev/null || true
                     if [ -f "$MODULE_DIR/bin/busybox" ]; then
@@ -224,8 +228,12 @@ object ModuleManager {
             val currentVersionCode = app.mountx.BuildConfig.VERSION_CODE
             val binExists = RootShell.exists("$MODULE_DIR/bin/busybox") &&
                 RootShell.exists("$MODULE_DIR/post-fs-data.sh") &&
-                RootShell.exists("$MODULE_DIR/service.sh")
-            val hasInstallerResidue = RootShell.exists("$MODULE_DIR/customize.sh") || RootShell.exists("$MODULE_DIR/META-INF")
+                RootShell.exists("$MODULE_DIR/service.sh") &&
+                RootShell.exists("$MODULE_DIR/action.sh") &&
+                RootShell.exists("$MODULE_DIR/webroot/index.html")
+            val hasInstallerResidue = RootShell.exists("$MODULE_DIR/customize.sh") ||
+                RootShell.exists("$MODULE_DIR/META-INF") ||
+                RootShell.exists("$MODULE_DIR/MountX.apk")
 
             if (hasInstallerResidue) {
                 AppLogger.info(TAG, "Purging legacy installer residue from module directory (Zero-Residue Policy)")
@@ -233,7 +241,7 @@ object ModuleManager {
             }
 
             // Sync script edits even without versionCode bump, but NEVER downgrade a newer flashed module.
-            val trackedScripts = listOf("service.sh", "post-fs-data.sh")
+            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh", "webroot/index.html")
             val bundledSizes = if (installedVersionCode <= currentVersionCode) {
                 trackedScripts.associateWith { script ->
                     runCatching {
@@ -248,7 +256,7 @@ object ModuleManager {
                 val sizeOut = RootShell.execForOutput("stat -c '%n|%s' $sizeArgs 2>/dev/null")
                 sizeOut.lines().mapNotNull { line ->
                     val sep = line.lastIndexOf('|')
-                    if (sep > 0) line.substring(0, sep).trim().substringAfterLast('/') to (line.substring(sep + 1).trim().toLongOrNull() ?: 0L)
+                    if (sep > 0) line.substring(0, sep).trim().removePrefix("$MODULE_DIR/") to (line.substring(sep + 1).trim().toLongOrNull() ?: 0L)
                     else null
                 }.toMap()
             } else {
