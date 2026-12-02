@@ -182,6 +182,20 @@ object ModuleManager {
         }
     }
 
+    internal fun shouldSyncBundledModule(
+        installedVersionCode: Int,
+        currentVersionCode: Int,
+        binExists: Boolean,
+        bundledSizes: Map<String, Long>,
+        installedSizes: Map<String, Long>
+    ): Boolean {
+        if (!binExists || installedVersionCode < currentVersionCode) return true
+        if (installedVersionCode > currentVersionCode) return false
+        return bundledSizes.any { (name, bundledSize) ->
+            bundledSize > 0L && bundledSize != (installedSizes[name] ?: 0L)
+        }
+    }
+
     /**
      * Checks if the module is installed in /data/adb/modules/MountX.
      * If installed but outdated (versionCode < app versionCode) or broken,
@@ -208,7 +222,9 @@ object ModuleManager {
                 ?.toIntOrNull() ?: 0
 
             val currentVersionCode = app.mountx.BuildConfig.VERSION_CODE
-            val binExists = RootShell.exists("$MODULE_DIR/bin/busybox") && RootShell.exists("$MODULE_DIR/post-fs-data.sh")
+            val binExists = RootShell.exists("$MODULE_DIR/bin/busybox") &&
+                RootShell.exists("$MODULE_DIR/post-fs-data.sh") &&
+                RootShell.exists("$MODULE_DIR/service.sh")
             val hasInstallerResidue = RootShell.exists("$MODULE_DIR/customize.sh") || RootShell.exists("$MODULE_DIR/META-INF")
 
             if (hasInstallerResidue) {
@@ -216,25 +232,47 @@ object ModuleManager {
                 RootShell.exec("rm -rf $MODULE_DIR/META-INF $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true")
             }
 
-            // Check if service.sh file size differs from bundled asset (e.g. script update without versionCode bump)
-            val bundledServiceSize = runCatching {
-                context.assets.open("module/service.sh").use { it.readBytes().size.toLong() }
-            }.getOrDefault(0L)
-
-            val installedServiceSize = RootShell.execForOutput("stat -c%s \"$MODULE_DIR/service.sh\" 2>/dev/null")
-                .trim()
-                .toLongOrNull() ?: 0L
-
-            val isScriptModified = bundledServiceSize > 0L && bundledServiceSize != installedServiceSize
+            // Sync script edits even without versionCode bump, but NEVER downgrade a newer flashed module.
+            val trackedScripts = listOf("service.sh", "post-fs-data.sh")
+            val bundledSizes = if (installedVersionCode <= currentVersionCode) {
+                trackedScripts.associateWith { script ->
+                    runCatching {
+                        context.assets.open("module/$script").use { it.readBytes().size.toLong() }
+                    }.getOrDefault(0L)
+                }
+            } else {
+                emptyMap()
+            }
+            val installedSizes = if (installedVersionCode <= currentVersionCode) {
+                val sizeArgs = trackedScripts.joinToString(" ") { "\"$MODULE_DIR/$it\"" }
+                val sizeOut = RootShell.execForOutput("stat -c '%n|%s' $sizeArgs 2>/dev/null")
+                sizeOut.lines().mapNotNull { line ->
+                    val sep = line.lastIndexOf('|')
+                    if (sep > 0) line.substring(0, sep).trim().substringAfterLast('/') to (line.substring(sep + 1).trim().toLongOrNull() ?: 0L)
+                    else null
+                }.toMap()
+            } else {
+                AppLogger.info(
+                    TAG,
+                    "Installed module ($installedVersionCode) is newer than APK ($currentVersionCode); skipping asset overwrite to prevent downgrade"
+                )
+                emptyMap()
+            }
 
             // Check if service daemon is alive
             val isDaemonRunning = RootShell.exec("pgrep -f '$MODULE_DIR/service.sh' >/dev/null 2>&1").isSuccess
 
-            val isOutdated = installedVersionCode < currentVersionCode || !binExists || isScriptModified
+            val isOutdated = shouldSyncBundledModule(
+                installedVersionCode = installedVersionCode,
+                currentVersionCode = currentVersionCode,
+                binExists = binExists,
+                bundledSizes = bundledSizes,
+                installedSizes = installedSizes
+            )
 
             if (isOutdated) {
                 RootShell.awaitServiceMountCycleIfActive(waitForWatchdogUnlockGrace = false)
-                AppLogger.info(TAG, "Syncing outdated or modified module: installed=$installedVersionCode, current=$currentVersionCode, scriptModified=$isScriptModified, binExists=$binExists")
+                AppLogger.info(TAG, "Syncing outdated or modified module: installed=$installedVersionCode, current=$currentVersionCode, binExists=$binExists")
                 installModuleDirectly(context)
                 true
             } else if (!isDaemonRunning && !isModuleDisabled()) {

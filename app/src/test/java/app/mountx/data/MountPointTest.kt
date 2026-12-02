@@ -308,4 +308,53 @@ class MountPointTest {
         val deficit = totalActiveSizeBytes - diskFreeBytes
         assertEquals(5L * 1024L * 1024L * 1024L, deficit)
     }
+
+    @Test
+    fun testModuleSyncDowngradeGuard() {
+        val bundled = mapOf("service.sh" to 170000L, "post-fs-data.sh" to 11000L)
+
+        // Newer flashed module must NOT be downgraded when script sizes differ
+        assertFalse(
+            app.mountx.root.ModuleManager.shouldSyncBundledModule(
+                installedVersionCode = 20251,
+                currentVersionCode = 20250,
+                binExists = true,
+                bundledSizes = bundled,
+                installedSizes = mapOf("service.sh" to 175000L, "post-fs-data.sh" to 11500L)
+            )
+        )
+
+        // Same version with updated service.sh or post-fs-data.sh triggers sync
+        assertTrue(
+            app.mountx.root.ModuleManager.shouldSyncBundledModule(
+                installedVersionCode = 20250,
+                currentVersionCode = 20250,
+                binExists = true,
+                bundledSizes = bundled,
+                installedSizes = mapOf("service.sh" to 170000L, "post-fs-data.sh" to 10900L)
+            )
+        )
+
+        // Older module triggers sync
+        assertTrue(
+            app.mountx.root.ModuleManager.shouldSyncBundledModule(
+                installedVersionCode = 20249,
+                currentVersionCode = 20250,
+                binExists = true,
+                bundledSizes = bundled,
+                installedSizes = bundled
+            )
+        )
+
+        // Corrupt/missing binaries still repair even on newer version
+        assertTrue(
+            app.mountx.root.ModuleManager.shouldSyncBundledModule(
+                installedVersionCode = 20251,
+                currentVersionCode = 20250,
+                binExists = false,
+                bundledSizes = bundled,
+                installedSizes = bundled
+            )
+        )
+    }
 }
