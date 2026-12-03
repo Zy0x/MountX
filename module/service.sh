@@ -350,9 +350,9 @@ _probe_sd_io_healthy() {
     local _max_attempts="${3:-3}"
     local _attempt=0
     local _mnt_line _mnt_src _mnt_opts
-    _mnt_line=$(awk -v t="${_base}" '$2 == t {print $1 "|" $4; exit}' /proc/mounts 2>/dev/null)
-    _mnt_src="${_mnt_line%%|*}"
-    _mnt_opts="${_mnt_line#*|}"
+    _mnt_line=$(awk -v t="${_base}" '$2 == t {print $1 "=" $4; exit}' /proc/mounts 2>/dev/null)
+    _mnt_src="${_mnt_line%%=*}"
+    _mnt_opts="${_mnt_line#*=}"
     while [ ${_attempt} -lt "${_max_attempts}" ]; do
         local _ok=1
         if [ -n "${_blk}" ] && [ ! -b "${_blk}" ]; then
