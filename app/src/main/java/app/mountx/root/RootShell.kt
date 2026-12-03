@@ -461,13 +461,13 @@ object RootShell {
         val probeCmd = """
             _base='$safeBase'
             _cfg='$safeCfg'
-            _mnt_line=$(awk -v t="${'$'}_base" '${'$'}2 == t {print ${'$'}1 "|" ${'$'}4; exit}' /proc/mounts 2>/dev/null)
+            _mnt_line=$(awk -v t="${'$'}_base" '${'$'}2 == t {print ${'$'}1 "=" ${'$'}4; exit}' /proc/mounts 2>/dev/null)
             if [ -z "${'$'}_mnt_line" ]; then
                 echo "UNMOUNTED"
                 exit 0
             fi
-            _blk="${'$'}{_mnt_line%%|*}"
-            _opts="${'$'}{_mnt_line#*|}"
+            _blk="${'$'}{_mnt_line%%=*}"
+            _opts="${'$'}{_mnt_line#*=}"
             [ -z "${'$'}_blk" ] && _blk="${'$'}_cfg"
             if echo "${'$'}_opts" | grep -qE '(^|,)ro(,|$)'; then
                 echo "RO"

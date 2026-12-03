@@ -51,6 +51,97 @@ class MountNotificationManager @Inject constructor(
         const val DISK_ERROR_NOTIF_ID = 9997
         const val UNMOUNTED_ALERT_NOTIF_ID = 9996
         const val UPDATE_NOTIF_ID = 2002
+
+        internal fun isInternalSystemBlockDevice(blockDevice: String): Boolean {
+            val name = blockDevice.substringAfterLast("/")
+            return name.startsWith("dm-") ||
+                name.startsWith("zram") ||
+                name.startsWith("ram") ||
+                blockDevice.contains("/by-name/userdata") ||
+                blockDevice.contains("/by-name/super") ||
+                blockDevice.contains("/by-name/system")
+        }
+
+        internal fun parseBlockMountEntries(procMountsLines: List<String>): List<Pair<String, String>> {
+            return procMountsLines.mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                if (parts.size >= 2 && parts[0].startsWith("/dev/block/")) {
+                    parts[0] to parts[1].replace("\\040", " ")
+                } else {
+                    null
+                }
+            }
+        }
+
+        /**
+         * Resolves the backing external block device for a mounted [game] from parsed `/proc/mounts` entries.
+         * Ignores nested third-party/kernel sub-mounts (e.g. `dm-2` over `.../files/UnityShaderBin`)
+         * by requiring exact mount-point matches and filtering internal system block devices.
+         */
+        internal fun resolveGameBlockDeviceFromMounts(
+            game: GameEntry,
+            mountEntries: List<Pair<String, String>>,
+            sdBase: String = "/data/sdext2"
+        ): String? {
+            val externalEntries = mountEntries.filterNot { (dev, _) -> isInternalSystemBlockDevice(dev) }
+            val nonLoopEntries = externalEntries.filterNot { (dev, _) -> dev.substringAfterLast("/").startsWith("loop") }
+
+            val exactTargets = buildList {
+                add("/Android/data/${game.packageName}")
+                add("/Android/obb/${game.packageName}")
+                add("/Android/media/${game.packageName}")
+                add("/data/user/0/${game.packageName}")
+                add("/data/user_de/0/${game.packageName}")
+                add("/data/data/${game.packageName}")
+            }
+            val configuredTargets = game.mountPoints
+                .filter { it.enabled && it.targetPath.isNotBlank() }
+                .map { it.targetPath.trimEnd('/') }
+                .distinct()
+
+            fun matchesExactGameMount(mnt: String): Boolean {
+                val norm = mnt.trimEnd('/')
+                if (exactTargets.any { norm == it || norm.endsWith(it) }) {
+                    return true
+                }
+                return configuredTargets.any { target ->
+                    if (norm == target) return@any true
+                    val rel = when {
+                        target.contains("/Android/") -> "/Android/" + target.substringAfter("/Android/")
+                        target.startsWith("/sdcard/") -> "/" + target.removePrefix("/sdcard/")
+                        target.startsWith("/storage/emulated/0/") -> "/" + target.removePrefix("/storage/emulated/0/")
+                        target.startsWith("/data/media/0/") -> "/" + target.removePrefix("/data/media/0/")
+                        else -> ""
+                    }
+                    rel.isNotBlank() && norm.endsWith(rel)
+                }
+            }
+
+            // 1. Prefer real external block devices (mmcblk/sd/nvme) directly matching the game's mountpoint
+            nonLoopEntries.firstOrNull { (_, mnt) -> matchesExactGameMount(mnt) }?.first?.let { return it }
+
+            // 2. Next check configured disk roots inferred from sourcePath (e.g. /mnt/media_rw/<UUID>, /data/sdext2)
+            val sourceRoots = game.mountPoints
+                .filter { it.enabled && it.sourcePath.isNotBlank() }
+                .mapNotNull { mp ->
+                    val src = mp.sourcePath.trimEnd('/')
+                    when {
+                        src.startsWith("/mnt/media_rw/") -> src.split("/").take(4).joinToString("/")
+                        src.startsWith("/mnt/expand/") -> src.split("/").take(3).joinToString("/")
+                        src.startsWith("/data/sdext") -> src.split("/").take(3).joinToString("/")
+                        else -> sdBase.trimEnd('/')
+                    }
+                }
+                .distinct()
+
+            for (root in sourceRoots) {
+                nonLoopEntries.firstOrNull { (_, mnt) -> mnt.trimEnd('/') == root }?.first?.let { return it }
+            }
+
+            // 3. Fallback to loop mount match or primary sdBase block device
+            externalEntries.firstOrNull { (_, mnt) -> matchesExactGameMount(mnt) }?.first?.let { return it }
+            return nonLoopEntries.firstOrNull { (_, mnt) -> mnt.trimEnd('/') == sdBase.trimEnd('/') }?.first
+        }
     }
 
     /**
@@ -320,7 +411,7 @@ class MountNotificationManager @Inject constructor(
         val parentDisk = devName.replace(Regex("p?[0-9]+$"), "")
 
         // 1. Try sysfs device name/model — most reliable on Android (no blkid flag dependencies)
-        if (parentDisk.isNotBlank()) {
+        if (parentDisk.isNotBlank() && !isInternalSystemBlockDevice(blockDevice) && !devName.startsWith("loop")) {
             val name = RootShell.execForOutput("cat /sys/block/$parentDisk/device/name 2>/dev/null").trim()
             if (name.isNotBlank() && !name.equals("mmc", ignoreCase = true)) {
                 return name
@@ -345,6 +436,7 @@ class MountNotificationManager @Inject constructor(
             devName.startsWith("mmcblk") -> context.getString(R.string.disk_type_microsd)
             devName.startsWith("nvme") -> context.getString(R.string.disk_type_nvme)
             devName.startsWith("sd") -> context.getString(R.string.disk_type_usb_ssd)
+            devName.startsWith("loop") -> context.getString(R.string.disk_type_microsd)
             else -> context.getString(R.string.disk_type_external)
         }
     }
@@ -358,20 +450,28 @@ class MountNotificationManager @Inject constructor(
         val deviceToLabelCache = mutableMapOf<String, String>()
 
         val procMounts = RootShell.execForOutput("cat /proc/mounts 2>/dev/null").lines()
-        val mountEntries = procMounts.mapNotNull { line ->
-            val parts = line.trim().split(Regex("\\s+"))
-            if (parts.size >= 2 && parts[0].startsWith("/dev/block/")) {
-                parts[0] to parts[1]
-            } else null
-        }
+        val mountEntries = parseBlockMountEntries(procMounts)
 
         for (g in mountedGames) {
-            val matchedDev = mountEntries.firstOrNull { (_, mnt) ->
-                mnt.contains("/Android/data/${g.packageName}") ||
-                mnt.contains("/Android/obb/${g.packageName}") ||
-                g.mountPoints.any { mp -> mp.targetPath.isNotBlank() && mnt.contains(mp.targetPath) }
-            }?.first ?: run {
-                mountEntries.firstOrNull { (_, mnt) -> mnt == "/data/sdext2" }?.first
+            var matchedDev = resolveGameBlockDeviceFromMounts(g, mountEntries)
+            if (matchedDev != null && matchedDev.substringAfterLast("/").startsWith("loop")) {
+                val loopName = matchedDev.substringAfterLast("/")
+                val backingFile = RootShell.execForOutput("cat /sys/block/$loopName/loop/backing_file 2>/dev/null").trim()
+                if (backingFile.isNotBlank()) {
+                    val hostDev = mountEntries
+                        .filterNot { (dev, _) ->
+                            isInternalSystemBlockDevice(dev) || dev.substringAfterLast("/").startsWith("loop")
+                        }
+                        .filter { (_, mnt) ->
+                            val norm = mnt.trimEnd('/')
+                            norm.isNotBlank() && (backingFile == norm || backingFile.startsWith("$norm/"))
+                        }
+                        .maxByOrNull { (_, mnt) -> mnt.length }
+                        ?.first
+                    if (hostDev != null) {
+                        matchedDev = hostDev
+                    }
+                }
             }
 
             if (matchedDev != null) {
