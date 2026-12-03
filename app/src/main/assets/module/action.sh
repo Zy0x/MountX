@@ -81,10 +81,10 @@ choose_vol_key() {
         _ev=""
         case "${_devs}" in
             ""|*" "*)
-                _ev=$(timeout "${_rem}" getevent -qlc 1 2>/dev/null)
+                _ev=$(timeout -s KILL "${_rem}" getevent -qlc 1 2>/dev/null)
                 ;;
             *)
-                _ev=$(timeout "${_rem}" getevent -qlc 1 "${_devs}" 2>/dev/null)
+                _ev=$(timeout -s KILL "${_rem}" getevent -qlc 1 "${_devs}" 2>/dev/null)
                 ;;
         esac
         [ -z "${_ev}" ] && return 2
@@ -150,12 +150,45 @@ launch_app() {
         monkey -p "${_pkg}" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 }
 
+is_mount_cycle_active() {
+    local _lf _lp
+    for _lf in /dev/.mountx_boot_active /dev/.mountx_apply.lock /dev/.mountx_apply.d/pid; do
+        [ -f "${_lf}" ] || continue
+        _lp=$(cat "${_lf}" 2>/dev/null | tr -d ' \r\t\n')
+        case "${_lp}" in
+            ""|*[!0-9]*) ;;
+            *)
+                [ -d "/proc/${_lp}" ] && return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+wait_active_mount_cycle() {
+    local _max_wait="${1:-25}"
+    local _w=0 _noted=0
+    while [ "${_w}" -lt "${_max_wait}" ]; do
+        if ! is_mount_cycle_active; then
+            return 0
+        fi
+        if [ "${_noted}" -eq 0 ]; then
+            ui_print "  Mount sync in progress..."
+            _noted=1
+        fi
+        sleep 1
+        _w=$((_w + 1))
+    done
+    return 1
+}
+
 start_service_daemon() {
     rm -f "${MODDIR}/disable" "${MODDIR}/remove" 2>/dev/null || true
     if ! pgrep -f "${MODDIR}/service.sh" >/dev/null 2>&1 && [ -f "${MODDIR}/service.sh" ]; then
         touch /dev/.mountx_booted 2>/dev/null || true
         nohup /system/bin/sh "${MODDIR}/service.sh" >/dev/null 2>&1 &
         sleep 2
+        wait_active_mount_cycle 15
     fi
 }
 
@@ -469,14 +502,20 @@ hr
 PKG=$(find_installed_pkg)
 if [ -n "${PKG}" ]; then
     start_service_daemon
+    wait_active_mount_cycle 25
     collect_storage_specs
     evaluate_apps_health
 
     if [ "${NEED_RESYNC}" -gt 0 ]; then
-        ui_print "  Re-syncing dropped mounts..."
-        touch /dev/.mountx_booted 2>/dev/null || true
-        nohup /system/bin/sh "${MODDIR}/service.sh" >/dev/null 2>&1 &
-        sleep 4
+        if is_mount_cycle_active; then
+            wait_active_mount_cycle 25
+        else
+            ui_print "  Re-syncing dropped mounts..."
+            touch /dev/.mountx_booted 2>/dev/null || true
+            nohup /system/bin/sh "${MODDIR}/service.sh" >/dev/null 2>&1 &
+            sleep 2
+            wait_active_mount_cycle 20
+        fi
         collect_storage_specs
         evaluate_apps_health
     fi

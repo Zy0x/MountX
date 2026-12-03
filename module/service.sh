@@ -73,7 +73,71 @@ LOG_FILE="${MODULE_DIR}/mountx.log"
 BOOT_FLAG_FILE="/dev/.mountx_booted"
 BOOT_ACTIVE_FILE="/dev/.mountx_boot_active"
 APPLY_LOCK_FILE="/dev/.mountx_apply.lock"
+APPLY_LOCK_DIR="/dev/.mountx_apply.d"
 PID_FILE="/dev/.mountx_service.pid"
+
+# ── Mutual Exclusion Helpers for Mount Apply / Recovery Cycles ────────────────
+_mx_live_pid_in_file() {
+    local _f="$1"
+    [ -f "${_f}" ] || return 1
+    local _p
+    _p=$(cat "${_f}" 2>/dev/null | tr -d ' \r\t\n')
+    case "${_p}" in
+        ""|*[!0-9]*) return 1 ;;
+    esac
+    [ -d "/proc/${_p}" ] || return 1
+    echo "${_p}"
+    return 0
+}
+
+_mx_wait_boot_if_active() {
+    local _max_wait="${1:-35}"
+    local _self="${2:-$$}"
+    local _w=0 _bp
+    while [ "${_w}" -lt "${_max_wait}" ]; do
+        _bp=$(_mx_live_pid_in_file "${BOOT_ACTIVE_FILE}") || break
+        [ "${_bp}" = "${_self}" ] && break
+        sleep 1
+        _w=$((_w + 1))
+    done
+}
+
+_mx_acquire_apply_lock() {
+    local _max_wait="${1:-45}"
+    local _owner="${2:-${WATCHDOG_SELF_PID:-$$}}"
+    local _w=0 _holder
+    while [ "${_w}" -lt "${_max_wait}" ]; do
+        if mkdir "${APPLY_LOCK_DIR}" 2>/dev/null; then
+            echo "${_owner}" > "${APPLY_LOCK_DIR}/pid" 2>/dev/null
+            echo "${_owner}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+            return 0
+        fi
+        _holder=$(cat "${APPLY_LOCK_DIR}/pid" 2>/dev/null | tr -d ' \r\t\n')
+        [ -z "${_holder}" ] && _holder=$(cat "${APPLY_LOCK_FILE}" 2>/dev/null | tr -d ' \r\t\n')
+        if [ "${_holder}" = "${_owner}" ]; then
+            echo "${_owner}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+            return 0
+        fi
+        if [ -z "${_holder}" ] || [ ! -d "/proc/${_holder}" ]; then
+            rm -rf "${APPLY_LOCK_DIR}" "${APPLY_LOCK_FILE}" 2>/dev/null
+            continue
+        fi
+        sleep 1
+        _w=$((_w + 1))
+    done
+    log_warn "[Lock] Timed out waiting ${_max_wait}s for active apply lock (holder PID=${_holder:-unknown})."
+    return 1
+}
+
+_mx_release_apply_lock() {
+    local _owner="${1:-${WATCHDOG_SELF_PID:-$$}}"
+    local _holder
+    _holder=$(cat "${APPLY_LOCK_DIR}/pid" 2>/dev/null | tr -d ' \r\t\n')
+    [ -z "${_holder}" ] && _holder=$(cat "${APPLY_LOCK_FILE}" 2>/dev/null | tr -d ' \r\t\n')
+    if [ -z "${_holder}" ] || [ "${_holder}" = "${_owner}" ] || [ ! -d "/proc/${_holder}" ]; then
+        rm -rf "${APPLY_LOCK_DIR}" "${APPLY_LOCK_FILE}" 2>/dev/null
+    fi
+}
 
 # ── Default configuration values ─────────────────────────────────────────────
 SD_BASE="/data/sdext2"
@@ -334,7 +398,7 @@ _emulated_root_generation() {
     local _mi="/proc/1/mountinfo"
     [ ! -r "${_mi}" ] && _mi="/proc/self/mountinfo"
     [ ! -r "${_mi}" ] && return 0
-    awk '$5 == "/storage/emulated" || $5 ~ /^\/mnt\/user\/[0-9]+\/emulated$/ || $5 == "/mnt/runtime/default/emulated" || $5 == "/mnt/runtime/write/emulated" {print $1 ":" $5}' "${_mi}" 2>/dev/null | sort | tr '\n' ';'
+    awk '$5 ~ /^(\/storage\/emulated|\/mnt\/user\/[0-9]+\/emulated|\/mnt\/runtime\/(default|write)\/emulated)(\/0\/Android\/(data|obb))?$/ {print $1 ":" $5}' "${_mi}" 2>/dev/null | sort | tr '\n' ';'
 }
 
 _get_mediaprovider_pid() {
@@ -543,8 +607,12 @@ load_config() {
 _emulated_mount_snapshot() {
     local _src_file="/proc/1/mountinfo"
     [ ! -r "${_src_file}" ] && _src_file="/proc/mounts"
-    grep -E ' /(storage|mnt/runtime/[^/]+|mnt/(user|pass_through|installer|androidwritable)/[0-9]+)/emulated' "${_src_file}" 2>/dev/null | \
-        grep -v '/MountX' | sort
+    awk -F ' - ' '{
+        split($1, L, " "); m = L[5]; gsub(/\\040/, " ", m);
+        if (m ~ /^(\/storage\/emulated|\/mnt\/runtime\/[^\/]+\/emulated|\/mnt\/(user|pass_through|installer|androidwritable)\/[0-9]+\/emulated)(\/[0-9]+\/Android\/(data|obb))?$/) {
+            print L[1] ":" m
+        }
+    }' "${_src_file}" 2>/dev/null | sort
 }
 
 is_emulated_storage_ready() {
@@ -571,15 +639,18 @@ is_emulated_storage_ready() {
 }
 
 wait_for_emulated_storage_settled() {
-    local _max_wait="${1:-30}"
+    local _max_wait="${1:-45}"
     local _waited=0
     local _prev_snap=""
     local _curr_snap=""
     local _sdk _has_sdcardfs=0
     _sdk=$(getprop ro.build.version.sdk 2>/dev/null | tr -d '\r\n')
     grep -qw sdcardfs /proc/filesystems 2>/dev/null && _has_sdcardfs=1
+    mx_repair_dead_fuse_and_parents
     while [ "${_waited}" -lt "${_max_wait}" ]; do
-        mx_repair_dead_fuse_and_parents
+        case "$(LC_ALL=C stat -t /storage/emulated /storage/emulated/0 2>&1)" in
+            *"Transport endpoint"*) mx_repair_dead_fuse_and_parents ;;
+        esac
         local _full_ok=1
         if [ "${_sdk:-30}" -ge 30 ] 2>/dev/null && [ -d "/mnt/runtime/full/emulated" ]; then
             grep -qE '^[^ ]+ /mnt/runtime/full/emulated (fuse[^ ]*|sdcardfs|esdfs) ' /proc/mounts 2>/dev/null || _full_ok=0
@@ -610,6 +681,7 @@ wait_for_emulated_storage_settled() {
         sleep 2
         _waited=$((_waited + 2))
     done
+    mx_repair_dead_fuse_and_parents
     log_warn "Vold storage settlement check reached ${_max_wait}s cap; proceeding."
     return 0
 }
@@ -2987,13 +3059,16 @@ __MX_DETACH__
 
     _mx_reapply_mounts_after_recovery() {
         rm -f "/dev/.mountx_disk_error" 2>/dev/null
-        echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+        if ! _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}"; then
+            log_warn "[Watchdog] Deferring recovery mount pass because another MountX sync holds apply lock."
+            return 1
+        fi
         cleanup_stale_mounts
         apply_io_tweaks
         apply_all_mounts
         LAST_EMULATED_GEN=$(_emulated_root_generation)
         LAST_MP_PID=$(_get_mediaprovider_pid)
-        rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+        _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
         (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
         RECOVERY_STREAK=0
         RO_RECOVERY_ATTEMPTED=0
@@ -3017,6 +3092,11 @@ __MX_DETACH__
         # Exit conditions
         [ -f "${MODULE_DIR}/disable" ] && { log_info "[Watchdog] Module disabled. Exiting."; exit 0; }
         [ -f "${MODULE_DIR}/remove" ]  && { log_info "[Watchdog] Module removing. Exiting."; exit 0; }
+
+        local _active_lock_pid
+        if _active_lock_pid=$(_mx_live_pid_in_file "${APPLY_LOCK_FILE}") && [ "${_active_lock_pid}" != "${WATCHDOG_SELF_PID}" ]; then
+            return 0
+        fi
 
         # Dynamically resolve configured or mounted SD block device (no hardcoded paths)
         blk_dev=$(_resolve_monitored_blk_dev)
@@ -3089,7 +3169,7 @@ __MX_DETACH__
             fi
 
             # Hold APPLY_LOCK_FILE BEFORE detaching namespaces so companion app never races mid-recovery
-            echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}" || return 0
             log_warn "[Watchdog] Detaching all namespace mounts on ${blk_dev:-unknown} & ${SD_BASE} to clear dead/shutdown superblock..."
             _mx_detach_block_namespaces "${blk_dev}" "${SD_BASE}"
             blk_dev=$(_resolve_monitored_blk_dev)
@@ -3103,7 +3183,7 @@ __MX_DETACH__
                 fi
                 _mx_detach_block_namespaces "${blk_dev}" "${SD_BASE}"
             fi
-            rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
             log_error "[Watchdog] CRITICAL: MicroSD hardware I/O error or physical detachment confirmed!"
             echo "io_error" > "/dev/.mountx_disk_error"
             (timeout 10 am broadcast -a app.mountx.ACTION_DISK_ERROR --es error "io_error" -p app.mountx >/dev/null 2>&1) &
@@ -3125,7 +3205,7 @@ __MX_DETACH__
                     return 1
                 fi
             else
-                echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+                _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}" || return 0
                 log_warn "[Watchdog] SD_BASE ${SD_BASE} lost! Re-mounting ${blk_dev}..."
                 mount_sd
                 if mx_is_mounted "${SD_BASE}"; then
@@ -3133,7 +3213,7 @@ __MX_DETACH__
                     _mx_reapply_mounts_after_recovery
                     return 0
                 else
-                    rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+                    _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
                     log_error "[Watchdog] SD_BASE re-mount failed."
                     _mx_advance_recovery_backoff
                     return 1
@@ -3157,7 +3237,7 @@ __MX_DETACH__
                         RO_RECOVERY_ATTEMPTED=0
                         return 0
                     fi
-                    echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+                    _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}" || return 0
                     log_warn "[Storage] ${SD_BASE} remounted READ-ONLY; detaching namespaces & attempting clean RW remount..."
                     _mx_detach_block_namespaces "${blk_dev}" "${SD_BASE}"
                     mount_sd
@@ -3166,7 +3246,7 @@ __MX_DETACH__
                         _mx_reapply_mounts_after_recovery
                         return 0
                     fi
-                    rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+                    _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
                 fi
                 log_error "[Storage] CRITICAL: MicroSD ${SD_BASE} has been remounted READ-ONLY by kernel! Writes will fail with EROFS."
                 echo "ro_error" > "/dev/.mountx_disk_error"
@@ -3209,9 +3289,9 @@ __MX_DETACH__
 
         if [ ${soft_restart} -eq 1 ]; then
             log_warn "[Watchdog] Subsystem/storage restart recovery triggered. Waiting for storage settlement..."
-            echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_acquire_apply_lock 45 "${WATCHDOG_SELF_PID}" || return 0
             [ ${need_framework_wait} -eq 1 ] && wait_for_framework
-            wait_for_emulated_storage_settled 30
+            wait_for_emulated_storage_settled 45
 
             ZYGOTE_PID_LAST=$(_get_zygote_pid)
             LAST_EMULATED_GEN=$(_emulated_root_generation)
@@ -3228,7 +3308,7 @@ __MX_DETACH__
             verify_post_mount_canaries "Recovery"
             LAST_EMULATED_GEN=$(_emulated_root_generation)
             LAST_MP_PID=$(_get_mediaprovider_pid)
-            rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
 
             # Notify the app to re-sync its mount status
             (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
@@ -3350,12 +3430,12 @@ __MX_DETACH__
             done < "${MOUNTPOINTS_FILE}"
         fi
         if [ ${shadowed_found} -eq 1 ]; then
-            echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}" || return 0
             apply_all_mounts
             sleep 2
             LAST_EMULATED_GEN=$(_emulated_root_generation)
             LAST_MP_PID=$(_get_mediaprovider_pid)
-            rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
+            _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
             (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
             CONSECUTIVE_OK=0
             CHECK_INTERVAL=60
@@ -3404,6 +3484,28 @@ __MX_DETACH__
         _wall_delta=$((_after_ts - _before_ts))
         elapsed=$((elapsed + slice))
 
+        # Check 1b: Rapid User Unlock Detection (run BEFORE Check 0 deep-sleep verify so wake+unlock runs a single settled pass)
+        if [ "${LAST_CE_AVAILABLE}" != "true" ] && is_ce_key_unlocked; then
+            log_info "[Watchdog] User unlock detected (CE available). Waiting for Vold FUSE/sdcardfs settlement..."
+            LAST_CE_AVAILABLE="true"
+            PENDING_SOFT_RESTART=0
+            _mx_acquire_apply_lock 45 "${WATCHDOG_SELF_PID}" || continue
+            wait_for_emulated_storage_settled 45
+            ZYGOTE_PID_LAST=$(_get_zygote_pid)
+            cleanup_stale_mounts
+            apply_all_mounts
+            touch /dev/.mountx_initial_mounted 2>/dev/null
+            sleep 3
+            verify_post_mount_canaries "Watchdog"
+            LAST_EMULATED_GEN=$(_emulated_root_generation)
+            LAST_MP_PID=$(_get_mediaprovider_pid)
+            _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
+            (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
+            CONSECUTIVE_OK=0
+            elapsed=0
+            continue
+        fi
+
         # Check 0: Deep Sleep / Suspend-to-RAM wakeup detection (CLOCK_MONOTONIC paused while RTC jumped)
         if [ "${_wall_delta}" -ge 15 ] 2>/dev/null; then
             log_info "[Watchdog] Deep sleep resume detected (wall jump=${_wall_delta}s). Verifying mounts after 2s settle..."
@@ -3424,28 +3526,6 @@ __MX_DETACH__
                 elapsed=0
                 check_mounts
             fi
-            continue
-        fi
-
-        # Check 1b: Rapid User Unlock Detection (CE key unlocked + Vold FUSE settlement)
-        if [ "${LAST_CE_AVAILABLE}" != "true" ] && is_ce_key_unlocked; then
-            log_info "[Watchdog] User unlock detected (CE available). Waiting for Vold FUSE/sdcardfs settlement..."
-            LAST_CE_AVAILABLE="true"
-            PENDING_SOFT_RESTART=0
-            echo "${WATCHDOG_SELF_PID}" > "${APPLY_LOCK_FILE}" 2>/dev/null
-            wait_for_emulated_storage_settled 30
-            ZYGOTE_PID_LAST=$(_get_zygote_pid)
-            cleanup_stale_mounts
-            apply_all_mounts
-            touch /dev/.mountx_initial_mounted 2>/dev/null
-            sleep 3
-            verify_post_mount_canaries "Watchdog"
-            LAST_EMULATED_GEN=$(_emulated_root_generation)
-            LAST_MP_PID=$(_get_mediaprovider_pid)
-            rm -f "${APPLY_LOCK_FILE}" 2>/dev/null
-            (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
-            CONSECUTIVE_OK=0
-            elapsed=0
             continue
         fi
 
@@ -3530,6 +3610,8 @@ check_safe_uninstall() {
 main() {
     rm -f /dev/.mountx_unmounted 2>/dev/null
 
+    trap '_mx_release_apply_lock "$$"; rm -f "${BOOT_ACTIVE_FILE}" 2>/dev/null' EXIT INT TERM
+
     local is_live_reload=0
     [ -f "${BOOT_FLAG_FILE}" ] && is_live_reload=1
 
@@ -3542,9 +3624,11 @@ main() {
         cleanup_stale_mounts
         apply_io_tweaks
     else
+        _mx_wait_boot_if_active 35 "$$"
         log_info "MountX running in live-reload mode (system already booted). Preserving active mounts."
         check_safe_uninstall
         load_config
+        _mx_acquire_apply_lock 45 "$$" || true
         if ! mx_is_mounted "${SD_BASE}"; then
             mount_sd
         else
@@ -3557,7 +3641,7 @@ main() {
     if is_ce_key_unlocked; then
         if [ ${is_live_reload} -eq 0 ]; then
             log_info "[Boot] User storage unlocked (CE ready). Waiting for Vold FUSE/sdcardfs settlement..."
-            wait_for_emulated_storage_settled 30
+            wait_for_emulated_storage_settled 45
         fi
         local _boot_blk _boot_wait=0
         _boot_blk=$(_resolve_monitored_blk_dev)
@@ -3615,13 +3699,13 @@ main() {
 
     # Never mount user/app directories or inject into Zygote while device is on lockscreen (BFU)
     if [ ${is_live_reload} -eq 1 ]; then
-        echo "$$" > "${APPLY_LOCK_FILE}" 2>/dev/null
+        _mx_acquire_apply_lock 45 "$$" || true
         apply_all_mounts
         touch /dev/.mountx_initial_mounted "${BOOT_FLAG_FILE}" 2>/dev/null
         log_info "MountX live-reload completed at ${BOOT_FLAG_FILE}."
         (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p app.mountx >/dev/null 2>&1) &
     elif is_ce_key_unlocked; then
-        echo "$$" > "${APPLY_LOCK_FILE}" 2>/dev/null
+        _mx_acquire_apply_lock 45 "$$" || true
         apply_all_mounts
         touch /dev/.mountx_initial_mounted 2>/dev/null
         sleep 3
@@ -3634,6 +3718,9 @@ main() {
         log_info "[Boot] Device is on lockscreen (FBE CE locked). Deferring app mounts until screen unlock to protect system stability."
         touch "${BOOT_FLAG_FILE}" 2>/dev/null
     fi
+    _mx_release_apply_lock "$$"
+    rm -f "${BOOT_ACTIVE_FILE}" 2>/dev/null
+    trap - EXIT INT TERM
 
     # Run asynchronous fstrim in background to ensure peak flash controller wear-leveling & speed
     (sleep 300 && fstrim "${SD_BASE}" 2>/dev/null) &
@@ -3661,6 +3748,7 @@ main() {
 watchdog_supervisor() {
     WATCHDOG_SELF_PID=$(sh -c 'echo $PPID' 2>/dev/null)
     [ -z "${WATCHDOG_SELF_PID}" ] && WATCHDOG_SELF_PID="$$"
+    trap '_mx_release_apply_lock "${WATCHDOG_SELF_PID}"' EXIT INT TERM
     log_info "[Supervisor] Starting immortal watchdog supervisor (PID=${WATCHDOG_SELF_PID})..."
     echo "${WATCHDOG_SELF_PID}" > "${PID_FILE}" 2>/dev/null
     while true; do
@@ -3674,7 +3762,8 @@ watchdog_supervisor() {
     # Launch immortal watchdog supervisor in background (event-driven, minimal battery impact)
     watchdog_supervisor &
     log_info "Mount watchdog supervisor launched in background (PID=$!)"
-    rm -f "${APPLY_LOCK_FILE}" "${BOOT_ACTIVE_FILE}" 2>/dev/null
+    _mx_release_apply_lock "$$"
+    rm -f "${BOOT_ACTIVE_FILE}" 2>/dev/null
 }
 
 main
