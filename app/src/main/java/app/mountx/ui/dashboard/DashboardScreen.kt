@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
@@ -178,6 +179,20 @@ fun DashboardScreen(
     val liveTelemetry by viewModel.liveTelemetry.collectAsState()
     val operationProgress by viewModel.operationProgress.collectAsState()
     val pendingOperations by viewModel.pendingOperations.collectAsState()
+    val availableAppUpdate by viewModel.availableAppUpdate.collectAsState()
+    val isUpdatingApp by viewModel.isUpdatingApp.collectAsState()
+    val appUpdateStatusText by viewModel.appUpdateStatusText.collectAsState()
+    val isSyncingModule by viewModel.isSyncingModule.collectAsState()
+    val moduleSyncToast by viewModel.moduleSyncToast.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(moduleSyncToast) {
+        val msg = moduleSyncToast
+        if (!msg.isNullOrBlank()) {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            viewModel.consumeModuleSyncToast()
+        }
+    }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -234,8 +249,37 @@ fun DashboardScreen(
         onRecalculateSizes = { viewModel.recalculateAllSizes() },
         onRefreshTelemetry = { viewModel.loadLiveTelemetry() },
         onCheckIsGameRunning = { pkg -> viewModel.isGameRunning(pkg) },
+        isSyncingModule = isSyncingModule,
+        onSyncOutdatedModuleClick = { viewModel.syncOutdatedModule() },
+        onUpdateOutdatedAppClick = { viewModel.openAppUpdateCheck() },
         modifier = modifier
     )
+
+    availableAppUpdate?.let { updateInfo ->
+        app.mountx.ui.components.UpdateOverlayDialog(
+            updateInfo = updateInfo,
+            isUpdating = isUpdatingApp,
+            updateStatusText = appUpdateStatusText,
+            onOpenReleasePage = {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(updateInfo.downloadUrl)
+                )
+                context.startActivity(intent)
+                viewModel.dismissAppUpdateDialog()
+            },
+            onDismiss = { viewModel.dismissAppUpdateDialog() },
+            onDownload = {
+                viewModel.installAppUpdateNow(updateInfo) { fallbackUrl ->
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(fallbackUrl)
+                    )
+                    context.startActivity(intent)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -271,6 +315,9 @@ fun DashboardContent(
     onRecalculateSizes: () -> Unit = {},
     onRefreshTelemetry: () -> Unit = {},
     onCheckIsGameRunning: suspend (String) -> Boolean = { false },
+    isSyncingModule: Boolean = false,
+    onSyncOutdatedModuleClick: () -> Unit = {},
+    onUpdateOutdatedAppClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
@@ -328,6 +375,9 @@ fun DashboardContent(
                             diskHealthStatus = diskHealthStatus,
                             diskErrorDetails = diskErrorDetails,
                             onInstallModuleClick = { showModuleInstallDialog = true },
+                            isSyncingModule = isSyncingModule,
+                            onSyncOutdatedModuleClick = onSyncOutdatedModuleClick,
+                            onUpdateOutdatedAppClick = onUpdateOutdatedAppClick,
                             onEmergencyUnmountClick = onEmergencyUnmountClick,
                             onDiagnoseClick = onNavigateToStorage,
                             onCheckRootClick = onRefresh,
@@ -402,6 +452,9 @@ fun DashboardContent(
                         diskHealthStatus = diskHealthStatus,
                         diskErrorDetails = diskErrorDetails,
                         onInstallModuleClick = { showModuleInstallDialog = true },
+                        isSyncingModule = isSyncingModule,
+                        onSyncOutdatedModuleClick = onSyncOutdatedModuleClick,
+                        onUpdateOutdatedAppClick = onUpdateOutdatedAppClick,
                         onEmergencyUnmountClick = onEmergencyUnmountClick,
                         onDiagnoseClick = onNavigateToStorage,
                         onCheckRootClick = onRefresh,
@@ -653,6 +706,9 @@ private fun ContextualAlertBanner(
     diskHealthStatus: app.mountx.data.model.DiskHealthStatus = app.mountx.data.model.DiskHealthStatus.HEALTHY,
     diskErrorDetails: String? = null,
     onInstallModuleClick: () -> Unit = {},
+    isSyncingModule: Boolean = false,
+    onSyncOutdatedModuleClick: () -> Unit = {},
+    onUpdateOutdatedAppClick: () -> Unit = {},
     onEmergencyUnmountClick: () -> Unit = {},
     onDiagnoseClick: () -> Unit = {},
     onCheckRootClick: () -> Unit = {},
@@ -1029,6 +1085,104 @@ private fun ContextualAlertBanner(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = stringResource(R.string.dashboard_btn_install_module),
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        status.isModuleInstalled && status.moduleVersionCode > 0 && status.moduleVersionCode != app.mountx.BuildConfig.VERSION_CODE -> {
+            val isModuleOlder = status.moduleVersionCode < app.mountx.BuildConfig.VERSION_CODE
+            val modLabel = status.moduleVersion.ifBlank { status.moduleVersionCode.toString() }
+            val appLabel = "v${app.mountx.BuildConfig.VERSION_NAME}"
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = warnContainer),
+                border = BorderStroke(1.dp, warnColor.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = warnColor.copy(alpha = 0.18f),
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = warnColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(
+                                    if (isModuleOlder) R.string.dashboard_module_mismatch_outdated_title
+                                    else R.string.dashboard_app_mismatch_outdated_title
+                                ),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = warnColor
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(
+                                    if (isModuleOlder) R.string.dashboard_module_mismatch_outdated_desc
+                                    else R.string.dashboard_app_mismatch_outdated_desc,
+                                    modLabel,
+                                    appLabel
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = {
+                                if (isModuleOlder) onSyncOutdatedModuleClick()
+                                else onUpdateOutdatedAppClick()
+                            },
+                            enabled = !isSyncingModule,
+                            colors = ButtonDefaults.buttonColors(containerColor = warnColor),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            if (isSyncingModule && isModuleOlder) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isModuleOlder) Icons.Default.Extension else Icons.Default.Download,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (isModuleOlder) R.string.dashboard_module_mismatch_sync_btn
+                                    else R.string.dashboard_app_mismatch_update_btn
+                                ),
                                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White

@@ -105,6 +105,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="app.mountx.ACTION_SYNC_NOTIFICATION" />
+                <action android:name="app.mountx.ACTION_SYNC_MODULE" />
                 <action android:name="app.mountx.ACTION_UNMOUNT_ALL" />
                 <action android:name="app.mountx.ACTION_MOUNT_ALL" />
             </intent-filter>

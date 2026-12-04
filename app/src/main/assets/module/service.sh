@@ -3467,6 +3467,7 @@ __MX_DETACH__
         if [ -n "${free_mb}" ] && [ "${free_mb}" -lt 500 ] 2>/dev/null; then
             log_warn "[Storage] Low storage alert: only ${free_mb}MB free on ${SD_BASE}!"
         fi
+        _mx_sync_version_state
     }
 
     # ── High-Responsiveness Timer Loop with Sliced Sleep & Deep Sleep Wakeup ──
@@ -3574,6 +3575,81 @@ __MX_DETACH__
     done
 }
 
+# ── Bidirectional App <-> Module Version Sync & Mismatch Status ──────────────
+MODULE_BASE_DESC="Android App & Game Storage Bind-Mount Engine & Advanced I/O Optimization."
+
+_mx_set_module_description() {
+    local _new_desc="$1"
+    local _prop="${MODULE_DIR}/module.prop"
+    [ -f "${_prop}" ] || return 0
+    local _cur_desc
+    _cur_desc=$(grep -E '^description=' "${_prop}" 2>/dev/null | head -n 1 | sed 's/^description=//' | tr -d '\r')
+    [ "${_cur_desc}" = "${_new_desc}" ] && return 0
+    local _tmp_prop="${_prop}.tmp"
+    if awk -v d="${_new_desc}" '
+        BEGIN { done = 0 }
+        /^description=/ { print "description=" d; done = 1; next }
+        { print }
+        END { if (!done) print "description=" d }
+    ' "${_prop}" > "${_tmp_prop}" 2>/dev/null && [ -s "${_tmp_prop}" ]; then
+        mv -f "${_tmp_prop}" "${_prop}" 2>/dev/null && chmod 644 "${_prop}" 2>/dev/null || rm -f "${_tmp_prop}" 2>/dev/null
+    else
+        rm -f "${_tmp_prop}" 2>/dev/null
+    fi
+}
+
+_mx_sync_version_state() {
+    local _prop="${MODULE_DIR}/module.prop"
+    [ -f "${_prop}" ] || return 0
+    local _pkg=""
+    if pm path app.mountx >/dev/null 2>&1; then
+        _pkg="app.mountx"
+    elif pm path app.mountx.debug >/dev/null 2>&1; then
+        _pkg="app.mountx.debug"
+    fi
+    [ -z "${_pkg}" ] && return 0
+
+    local _mod_ver _mod_vc _app_dump _app_vc _app_vn
+    _mod_ver=$(grep -E '^version=' "${_prop}" 2>/dev/null | head -n 1 | cut -d= -f2 | tr -d ' \r\t\n')
+    _mod_vc=$(grep -E '^versionCode=' "${_prop}" 2>/dev/null | head -n 1 | cut -d= -f2 | tr -d ' \r\t\n')
+    [ -z "${_mod_vc}" ] && return 0
+
+    _app_dump=$(dumpsys package "${_pkg}" 2>/dev/null)
+    _app_vc=$(echo "${_app_dump}" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
+    _app_vn=$(echo "${_app_dump}" | awk -F= '/versionName=/{print $2; exit}' | tr -d ' \r\t\n')
+    [ -z "${_app_vc}" ] && return 0
+
+    # If a deferred MountX.apk from ZIP flash exists and installed APK is older than module, auto-upgrade APK cleanly
+    if [ "${_app_vc}" -lt "${_mod_vc}" ] 2>/dev/null && [ -f "${MODULE_DIR}/MountX.apk" ] && [ -s "${MODULE_DIR}/MountX.apk" ]; then
+        log_info "[VersionSync] Upgrading outdated companion app (${_app_vc} -> ${_mod_vc}) from module MountX.apk..."
+        local _up_apk="/data/local/tmp/MountX_boot_upgrade.apk"
+        cp -f "${MODULE_DIR}/MountX.apk" "${_up_apk}" 2>/dev/null && chmod 644 "${_up_apk}" 2>/dev/null
+        if pm install -r "${_up_apk}" >/dev/null 2>&1; then
+            rm -f "${_up_apk}" "${MODULE_DIR}/MountX.apk" 2>/dev/null || true
+            _app_dump=$(dumpsys package "${_pkg}" 2>/dev/null)
+            _app_vc=$(echo "${_app_dump}" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
+            _app_vn=$(echo "${_app_dump}" | awk -F= '/versionName=/{print $2; exit}' | tr -d ' \r\t\n')
+            log_info "[VersionSync] Companion app upgraded cleanly to v${_app_vn:-?} (${_app_vc})."
+        else
+            rm -f "${_up_apk}" 2>/dev/null || true
+        fi
+    fi
+
+    if [ "${_app_vc}" -eq "${_mod_vc}" ] 2>/dev/null; then
+        [ -e "${MODULE_DIR}/MountX.apk" ] && rm -f "${MODULE_DIR}/MountX.apk" 2>/dev/null || true
+        [ -e "/data/adb/modules_update/MountX/MountX.apk" ] && rm -f "/data/adb/modules_update/MountX/MountX.apk" 2>/dev/null || true
+        _mx_set_module_description "${MODULE_BASE_DESC}"
+    elif [ "${_app_vc}" -lt "${_mod_vc}" ] 2>/dev/null; then
+        log_warn "[VersionSync] Version mismatch: Module ${_mod_ver} (${_mod_vc}) > App v${_app_vn:-?} (${_app_vc})."
+        _mx_set_module_description "[! MISMATCH: Module ${_mod_ver} > App v${_app_vn:-?} — Run Action or update MountX app] ${MODULE_BASE_DESC}"
+        (timeout 10 am broadcast -a app.mountx.ACTION_SYNC_NOTIFICATION -p "${_pkg}" >/dev/null 2>&1) &
+    else
+        log_warn "[VersionSync] Version mismatch: Module ${_mod_ver} (${_mod_vc}) < App v${_app_vn:-?} (${_app_vc}). Requesting live sync..."
+        _mx_set_module_description "[! MISMATCH: Module ${_mod_ver} < App v${_app_vn:-?} — Open MountX or Action to sync] ${MODULE_BASE_DESC}"
+        (timeout 15 am broadcast -a app.mountx.ACTION_SYNC_MODULE -p "${_pkg}" >/dev/null 2>&1) &
+    fi
+}
+
 # ── Safe-Uninstall Guard ──────────────────────────────────────────────────────
 check_safe_uninstall() {
     if ! pm path app.mountx >/dev/null 2>&1 && ! pm path app.mountx.debug >/dev/null 2>&1; then
@@ -3619,6 +3695,7 @@ main() {
         echo "$$" > "${BOOT_ACTIVE_FILE}" 2>/dev/null
         wait_for_boot
         check_safe_uninstall
+        _mx_sync_version_state
         load_config
         mount_sd
         cleanup_stale_mounts
@@ -3627,6 +3704,7 @@ main() {
         _mx_wait_boot_if_active 35 "$$"
         log_info "MountX running in live-reload mode (system already booted). Preserving active mounts."
         check_safe_uninstall
+        _mx_sync_version_state
         load_config
         _mx_acquire_apply_lock 45 "$$" || true
         if ! mx_is_mounted "${SD_BASE}"; then

@@ -70,6 +70,7 @@ class MountService : Service() {
         const val ACTION_POST_BOOT_SYNC = "app.mountx.ACTION_POST_BOOT_SYNC"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_IS_UNLOCK = "extra_is_unlock"
+        const val EXTRA_IS_PACKAGE_REPLACED = "extra_is_package_replaced"
 
         fun startMountAll(context: Context) {
             val intent = Intent(context, MountService::class.java).apply {
@@ -82,10 +83,11 @@ class MountService : Service() {
             }
         }
 
-        fun startPostBootSync(context: Context, isUnlock: Boolean) {
+        fun startPostBootSync(context: Context, isUnlock: Boolean, isPackageReplaced: Boolean = false) {
             val intent = Intent(context, MountService::class.java).apply {
                 action = ACTION_POST_BOOT_SYNC
                 putExtra(EXTRA_IS_UNLOCK, isUnlock)
+                putExtra(EXTRA_IS_PACKAGE_REPLACED, isPackageReplaced)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -202,6 +204,7 @@ class MountService : Service() {
             }
             ACTION_POST_BOOT_SYNC -> {
                 val isUnlock = intent.getBooleanExtra(EXTRA_IS_UNLOCK, false)
+                val isPackageReplaced = intent.getBooleanExtra(EXTRA_IS_PACKAGE_REPLACED, false)
                 serviceScope.launch {
                     try {
                         mountNotificationManager.createNotificationChannels()
@@ -209,6 +212,13 @@ class MountService : Service() {
                         val rootAvailable = RootShell.isRootAvailable()
                         val sdBase = appPreferences.sdBasePath.first()
                         val blockDevice = appPreferences.sdBlockDevice.first()
+
+                        if (isPackageReplaced && rootAvailable) {
+                            runCatching {
+                                app.mountx.root.ModuleManager.checkAndSyncModuleSilently(applicationContext)
+                                app.mountx.root.RootDetector.getRootAndModuleInfo(forceRefresh = true)
+                            }
+                        }
 
                         if (autoMount && rootAvailable) {
                             RootShell.awaitServiceMountCycleIfActive(timeoutMillis = 60_000L, waitForWatchdogUnlockGrace = isUnlock)

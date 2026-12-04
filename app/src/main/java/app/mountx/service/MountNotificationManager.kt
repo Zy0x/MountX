@@ -51,6 +51,7 @@ class MountNotificationManager @Inject constructor(
         const val DISK_ERROR_NOTIF_ID = 9997
         const val UNMOUNTED_ALERT_NOTIF_ID = 9996
         const val UPDATE_NOTIF_ID = 2002
+        const val MODULE_MISMATCH_NOTIF_ID = 2003
 
         internal fun isInternalSystemBlockDevice(blockDevice: String): Boolean {
             val name = blockDevice.substringAfterLast("/")
@@ -346,10 +347,32 @@ class MountNotificationManager @Inject constructor(
                     )
 
                 notificationManager.notify(ACTIVE_NOTIF_ID, builder.build())
+                syncVersionMismatchNotification(openPendingIntent)
                 AppLogger.info("Notification", "Active mount notification synced: $count games active on $diskSummary (isDiskError=$isDiskError).")
             } catch (e: Exception) {
                 AppLogger.error("Notification", "Failed to sync notification: ${e.message}")
             }
+        }
+    }
+
+    private suspend fun syncVersionMismatchNotification(openPendingIntent: PendingIntent) {
+        val modInfo = app.mountx.root.RootDetector.getRootAndModuleInfo(forceRefresh = true)
+        val modCode = modInfo.moduleVersionCode
+        val appCode = app.mountx.BuildConfig.VERSION_CODE
+        if (modInfo.isModuleInstalled && modCode > 0 && modCode != appCode) {
+            val modLabel = modInfo.moduleVersion.ifBlank { modCode.toString() }
+            val appLabel = "v${app.mountx.BuildConfig.VERSION_NAME}"
+            val builder = NotificationCompat.Builder(context, CHANNEL_EMERGENCY_ALERTS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(0xFFFF9100.toInt())
+                .setContentTitle(context.getString(R.string.notif_module_mismatch_title))
+                .setContentText(context.getString(R.string.notif_module_mismatch_body, appLabel, modLabel))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openPendingIntent)
+            notificationManager.notify(MODULE_MISMATCH_NOTIF_ID, builder.build())
+        } else {
+            notificationManager.cancel(MODULE_MISMATCH_NOTIF_ID)
         }
     }
 

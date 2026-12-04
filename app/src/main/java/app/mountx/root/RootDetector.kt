@@ -7,7 +7,8 @@ import kotlinx.coroutines.withContext
 data class RootModuleInfo(
     val rootSolution: RootSolution = RootSolution.NONE,
     val isModuleInstalled: Boolean = false,
-    val moduleVersion: String = ""
+    val moduleVersion: String = "",
+    val moduleVersionCode: Int = 0
 )
 
 /**
@@ -69,8 +70,10 @@ object RootDetector {
                     echo "MODULE:1"
                     if [ -f "${'$'}TRY_MOD/module.prop" ]; then
                         grep '^version=' "${'$'}TRY_MOD/module.prop" | head -n 1
+                        grep '^versionCode=' "${'$'}TRY_MOD/module.prop" | head -n 1
                     else
                         echo "version="
+                        echo "versionCode=0"
                     fi
                     MODULE_FOUND=1
                     break
@@ -79,6 +82,7 @@ object RootDetector {
             if [ "${'$'}MODULE_FOUND" -eq 0 ]; then
                 echo "MODULE:0"
                 echo "version="
+                echo "versionCode=0"
             fi
         """.trimIndent()
 
@@ -86,6 +90,7 @@ object RootDetector {
         var rootSol = RootSolution.NONE
         var modInstalled = false
         var modVer = ""
+        var modVerCode = 0
 
         if (res.isSuccess) {
             for (line in res.stdout) {
@@ -98,6 +103,7 @@ object RootDetector {
                     trimmed == "MODULE:1" -> modInstalled = true
                     trimmed == "MODULE:0" -> modInstalled = false
                     trimmed.startsWith("version=") -> modVer = trimmed.removePrefix("version=").trim()
+                    trimmed.startsWith("versionCode=") -> modVerCode = trimmed.removePrefix("versionCode=").trim().toIntOrNull() ?: 0
                 }
             }
         }
@@ -110,7 +116,7 @@ object RootDetector {
             rootSol = RootSolution.KERNELSU
         }
 
-        val info = RootModuleInfo(rootSol, modInstalled, modVer)
+        val info = RootModuleInfo(rootSol, modInstalled, modVer, modVerCode)
         if (rootSol != RootSolution.NONE) {
             cachedInfo = info
         }

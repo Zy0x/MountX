@@ -75,7 +75,7 @@ For power users and developers interested in the implementation:
 * **Kernel VFS Bind-Mounts**: Direct filesystem redirection with global namespace propagation, bypassing user-space FUSE overhead and `EXDEV` errors.
 * **Granular Category Offloading**: Selectively offload game assets (`Android/data`), expansion files (`Android/obb`), or custom folders while keeping SQLite databases in `/data/data`.
 * **Integrated Partition Formatter**: Format and manage **F2FS**, **Ext4**, **exFAT**, and **FAT32** partitions directly within the app, complete with filesystem checking (`fsck`).
-* **Kernel I/O Speed Booster**: Automatically tunes sysfs block queue parameters (read-ahead cache buffer up to 2048 KB, I/O schedulers) at boot.
+* **Kernel I/O Speed Booster**: Automatically tunes sysfs block queue parameters (`64` KB Gaming Ultra & `256` KB Balanced read-ahead profiles, `mq-deadline` scheduler, and bounded DMA burst sizes) at boot.
 * **Universal Root Compatibility**: Powered by `libsu`, working identically across **Magisk**, **KernelSU**, and **APatch**.
 
 > 📖 **Curious about how it works under the hood?**<br/>

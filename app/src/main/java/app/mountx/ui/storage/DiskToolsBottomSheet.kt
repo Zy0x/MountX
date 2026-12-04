@@ -574,6 +574,10 @@ private fun DiskIoBoosterSubPage(
     val schedColor = if (isDark) BadgeMountedTextDark else BadgeMountedTextLight
     var selectedReadAhead by remember(ioConfig) { mutableIntStateOf(currentConfig.readAheadKb) }
     var selectedScheduler by remember(ioConfig) { mutableStateOf(currentConfig.scheduler) }
+    var selectedRqAffinity by remember(ioConfig) { mutableIntStateOf(currentConfig.rqAffinity) }
+    var selectedNrRequests by remember(ioConfig) { mutableIntStateOf(currentConfig.nrRequests) }
+    var selectedVfsCachePressure by remember(ioConfig) { mutableIntStateOf(currentConfig.vfsCachePressure) }
+    var selectedMaxSectorsKb by remember(ioConfig) { mutableIntStateOf(currentConfig.maxSectorsKb) }
     var isPersistent by remember(ioConfig) { mutableStateOf(currentConfig.isBootPersistent) }
 
     val readAheadOptions = listOf(64, 128, 256, 512, 1024, 2048)
@@ -597,7 +601,10 @@ private fun DiskIoBoosterSubPage(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             IoPreset.entries.forEach { preset ->
-                val isActive = selectedReadAhead == preset.readAheadKb
+                val isActive = selectedReadAhead == preset.readAheadKb &&
+                    selectedNrRequests == preset.nrRequests &&
+                    selectedVfsCachePressure == preset.vfsCachePressure &&
+                    selectedMaxSectorsKb == preset.maxSectorsKb
                 val presetText = when (preset) {
                     IoPreset.GAMING_ULTRA -> stringResource(R.string.storage_io_preset_gaming)
                     IoPreset.BALANCED -> stringResource(R.string.storage_io_preset_balanced)
@@ -612,6 +619,10 @@ private fun DiskIoBoosterSubPage(
                             currentConfig.availableSchedulers,
                             selectedScheduler
                         )
+                        selectedRqAffinity = preset.rqAffinity
+                        selectedNrRequests = preset.nrRequests
+                        selectedVfsCachePressure = preset.vfsCachePressure
+                        selectedMaxSectorsKb = preset.maxSectorsKb
                         isPersistent = preset != IoPreset.DEFAULT_SYSTEM
                     },
                     text = presetText,
@@ -644,7 +655,10 @@ private fun DiskIoBoosterSubPage(
                 val isSelected = selectedReadAhead == kb
                 CenteredSegmentedPill(
                     selected = isSelected,
-                    onClick = { selectedReadAhead = kb },
+                    onClick = {
+                        selectedReadAhead = kb
+                        selectedMaxSectorsKb = IoPreset.recommendedMaxSectorsKb(kb)
+                    },
                     text = "${kb}K",
                     activeColor = raColor,
                     isDark = isDark,
@@ -720,7 +734,10 @@ private fun DiskIoBoosterSubPage(
                     currentConfig.copy(
                         readAheadKb = selectedReadAhead,
                         scheduler = selectedScheduler,
-                        maxSectorsKb = IoPreset.recommendedMaxSectorsKb(selectedReadAhead),
+                        rqAffinity = selectedRqAffinity,
+                        nrRequests = selectedNrRequests,
+                        vfsCachePressure = selectedVfsCachePressure,
+                        maxSectorsKb = selectedMaxSectorsKb,
                         isBootPersistent = isPersistent
                     )
                 )

@@ -31,6 +31,7 @@ class MountActionReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_SYNC_NOTIFICATION = "app.mountx.ACTION_SYNC_NOTIFICATION"
+        const val ACTION_SYNC_MODULE = "app.mountx.ACTION_SYNC_MODULE"
         const val ACTION_UNMOUNT_ALL = "app.mountx.ACTION_UNMOUNT_ALL"
         const val ACTION_MOUNT_ALL = "app.mountx.ACTION_MOUNT_ALL"
     }
@@ -52,8 +53,13 @@ class MountActionReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(20_000L) {
                     when (action) {
+                        ACTION_SYNC_MODULE -> {
+                            app.mountx.root.ModuleManager.checkAndSyncModuleSilently(context.applicationContext)
+                            app.mountx.root.RootDetector.getRootAndModuleInfo(forceRefresh = true)
+                            mountNotificationManager.syncActiveMountNotification()
+                        }
                         ACTION_SYNC_NOTIFICATION -> {
                             if (!storageManager.isTransferActive) {
                                 gameRepository.refreshMountStatuses()

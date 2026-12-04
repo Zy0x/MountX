@@ -67,6 +67,38 @@ class SettingsViewModel @Inject constructor(
     private val _updateCheckMessage = MutableStateFlow<String?>(null)
     val updateCheckMessage: StateFlow<String?> = _updateCheckMessage.asStateFlow()
 
+    private val _isInstallingUpdate = MutableStateFlow(false)
+    val isInstallingUpdate: StateFlow<Boolean> = _isInstallingUpdate.asStateFlow()
+
+    private val _updateInstallStatus = MutableStateFlow<String?>(null)
+    val updateInstallStatus: StateFlow<String?> = _updateInstallStatus.asStateFlow()
+
+    fun downloadAndInstallUpdateNow(
+        info: UpdateInfo,
+        onFallbackOpenBrowser: (String) -> Unit
+    ) {
+        if (_isInstallingUpdate.value) return
+        viewModelScope.launch {
+            _isInstallingUpdate.value = true
+            _updateInstallStatus.value = context.getString(R.string.update_downloading_apk, info.latestVersion)
+            val res = updateChecker.downloadAndInstallUpdate(context, info) { status ->
+                _updateInstallStatus.value = status
+            }
+            _isInstallingUpdate.value = false
+            if (res.isSuccess) {
+                _updateCheckMessage.value = context.getString(R.string.update_install_success, info.latestVersion)
+                _updateCheckResult.value = null
+                _updateInstallStatus.value = null
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "error"
+                _updateCheckMessage.value = context.getString(R.string.update_install_failed_fallback, err)
+                _updateCheckResult.value = null
+                _updateInstallStatus.value = null
+                onFallbackOpenBrowser(info.downloadUrl)
+            }
+        }
+    }
+
     private val _isExecutingRescue = MutableStateFlow(false)
     val isExecutingRescue: StateFlow<Boolean> = _isExecutingRescue.asStateFlow()
 

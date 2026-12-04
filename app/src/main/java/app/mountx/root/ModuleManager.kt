@@ -105,6 +105,7 @@ object ModuleManager {
                 # 1. Preserve existing user configuration if already present
                 [ -f "$MODULE_DIR/config.conf" ] && cp -f "$MODULE_DIR/config.conf" /data/local/tmp/mountx_cfg.bak 2>/dev/null || true
                 [ -f "$MODULE_DIR/gamelist.conf" ] && cp -f "$MODULE_DIR/gamelist.conf" /data/local/tmp/mountx_game.bak 2>/dev/null || true
+                [ -f "$MODULE_DIR/mountpoints.conf" ] && cp -f "$MODULE_DIR/mountpoints.conf" /data/local/tmp/mountx_mp.bak 2>/dev/null || true
 
                 # 1b. Gracefully terminate running background watchdog daemon before file sync
                 # This ensures the shell interpreter does not read corrupted byte offsets during file replacement
@@ -122,16 +123,18 @@ object ModuleManager {
                 # 2. Restore preserved user configuration
                 [ -f /data/local/tmp/mountx_cfg.bak ] && { cp -f /data/local/tmp/mountx_cfg.bak "$MODULE_DIR/config.conf"; rm -f /data/local/tmp/mountx_cfg.bak; } || true
                 [ -f /data/local/tmp/mountx_game.bak ] && { cp -f /data/local/tmp/mountx_game.bak "$MODULE_DIR/gamelist.conf"; rm -f /data/local/tmp/mountx_game.bak; } || true
+                [ -f /data/local/tmp/mountx_mp.bak ] && { cp -f /data/local/tmp/mountx_mp.bak "$MODULE_DIR/mountpoints.conf"; rm -f /data/local/tmp/mountx_mp.bak; } || true
 
                 # 3. Zero-Residue Policy: Purge installation-only files and legacy artifacts
                 rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot 2>/dev/null || true
-                rm -f $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk 2>/dev/null || true
+                rm -f $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/adb/modules_update/MountX/MountX.apk 2>/dev/null || true
+                rm -f $MODULE_DIR/*.bak* $MODULE_DIR/*.tmp $MODULE_DIR/mountx_watchdog.log 2>/dev/null || true
                 rm -rf /data/adb/modules/Mountify /data/adb/modules_update/Mountify 2>/dev/null || true
                 rm -f /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true
 
                 rm -f $MODULE_DIR/disable $MODULE_DIR/remove
                 chmod -R 755 $MODULE_DIR
-                chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png 2>/dev/null || true
+                chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png $MODULE_DIR/action_icon.png 2>/dev/null || true
                 chmod 755 $MODULE_DIR/service.sh $MODULE_DIR/uninstall.sh $MODULE_DIR/post-fs-data.sh $MODULE_DIR/action.sh 2>/dev/null || true
                 if [ -d "$MODULE_DIR/bin" ]; then
                     chmod -R 755 "$MODULE_DIR/bin" 2>/dev/null || true
@@ -187,19 +190,32 @@ object ModuleManager {
         currentVersionCode: Int,
         binExists: Boolean,
         bundledSizes: Map<String, Long>,
-        installedSizes: Map<String, Long>
+        installedSizes: Map<String, Long>,
+        bundledHashes: Map<String, String> = emptyMap(),
+        installedHashes: Map<String, String> = emptyMap()
     ): Boolean {
         if (!binExists || installedVersionCode < currentVersionCode) return true
         if (installedVersionCode > currentVersionCode) return false
+        if (bundledHashes.isNotEmpty() && installedHashes.isNotEmpty()) {
+            val hashChanged = bundledHashes.any { (name, bundledHash) ->
+                bundledHash.isNotEmpty() && bundledHash != (installedHashes[name] ?: "")
+            }
+            if (hashChanged) return true
+        }
         return bundledSizes.any { (name, bundledSize) ->
             bundledSize > 0L && bundledSize != (installedSizes[name] ?: 0L)
         }
     }
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     /**
      * Checks if the module is installed in /data/adb/modules/MountX.
-     * If installed but outdated (versionCode < app versionCode) or broken,
-     * quietly synchronizes the module files without requiring reboot.
+     * If installed but outdated (versionCode < app versionCode) or modified/broken,
+     * quietly synchronizes the module files and reloads service.sh without requiring reboot.
      */
     suspend fun checkAndSyncModuleSilently(context: Context): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
@@ -222,45 +238,67 @@ object ModuleManager {
                 ?.toIntOrNull() ?: 0
 
             val currentVersionCode = app.mountx.BuildConfig.VERSION_CODE
-            val binExists = RootShell.exists("$MODULE_DIR/bin/busybox") &&
+            val propLines = propOut.lines().map { it.trim() }
+            val hasMediaMetadata = propLines.any { it == "banner=banner.png" } &&
+                propLines.any { it == "actionIcon=action_icon.png" }
+            val binExists = hasMediaMetadata &&
+                RootShell.exists("$MODULE_DIR/bin/busybox") &&
                 RootShell.exists("$MODULE_DIR/post-fs-data.sh") &&
                 RootShell.exists("$MODULE_DIR/service.sh") &&
-                RootShell.exists("$MODULE_DIR/action.sh")
+                RootShell.exists("$MODULE_DIR/action.sh") &&
+                RootShell.exists("$MODULE_DIR/uninstall.sh") &&
+                RootShell.exists("$MODULE_DIR/banner.png") &&
+                RootShell.exists("$MODULE_DIR/action_icon.png")
             val hasInstallerResidue = RootShell.exists("$MODULE_DIR/customize.sh") ||
                 RootShell.exists("$MODULE_DIR/META-INF") ||
                 RootShell.exists("$MODULE_DIR/MountX.apk") ||
-                RootShell.exists("$MODULE_DIR/webroot")
+                RootShell.exists("$MODULE_DIR/webroot") ||
+                RootShell.exec("ls \"$MODULE_DIR\"/*.bak* \"$MODULE_DIR\"/*.tmp >/dev/null 2>&1").isSuccess
 
             if (hasInstallerResidue) {
                 AppLogger.info(TAG, "Purging legacy installer residue from module directory (Zero-Residue Policy)")
-                RootShell.exec("rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true")
+                RootShell.exec("rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot $MODULE_DIR/customize.sh $MODULE_DIR/MountX.apk /data/adb/modules_update/MountX/MountX.apk $MODULE_DIR/*.bak* $MODULE_DIR/*.tmp $MODULE_DIR/mountx_watchdog.log /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true")
             }
 
-            // Sync script edits even without versionCode bump, but NEVER downgrade a newer flashed module.
-            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh")
-            val bundledSizes = if (installedVersionCode <= currentVersionCode) {
+            // Sync script and visual asset edits even without versionCode bump, but NEVER downgrade a newer flashed module.
+            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh", "uninstall.sh", "banner.png", "action_icon.png")
+            val bundledBytes = if (installedVersionCode <= currentVersionCode) {
                 trackedScripts.associateWith { script ->
                     runCatching {
-                        context.assets.open("module/$script").use { it.readBytes().size.toLong() }
-                    }.getOrDefault(0L)
+                        context.assets.open("module/$script").use { it.readBytes() }
+                    }.getOrNull()
                 }
             } else {
                 emptyMap()
             }
-            val installedSizes = if (installedVersionCode <= currentVersionCode) {
-                val sizeArgs = trackedScripts.joinToString(" ") { "\"$MODULE_DIR/$it\"" }
-                val sizeOut = RootShell.execForOutput("stat -c '%n|%s' $sizeArgs 2>/dev/null")
-                sizeOut.lines().mapNotNull { line ->
+            val bundledSizes = bundledBytes.mapValues { (_, bytes) -> bytes?.size?.toLong() ?: 0L }
+            val bundledHashes = bundledBytes.mapValues { (_, bytes) -> bytes?.let(::sha256Hex) ?: "" }
+
+            val installedSizes: Map<String, Long>
+            val installedHashes: Map<String, String>
+            if (installedVersionCode <= currentVersionCode) {
+                val targetArgs = trackedScripts.joinToString(" ") { "\"$MODULE_DIR/$it\"" }
+                val sizeOut = RootShell.execForOutput("stat -c '%n|%s' $targetArgs 2>/dev/null")
+                installedSizes = sizeOut.lines().mapNotNull { line ->
                     val sep = line.lastIndexOf('|')
                     if (sep > 0) line.substring(0, sep).trim().removePrefix("$MODULE_DIR/") to (line.substring(sep + 1).trim().toLongOrNull() ?: 0L)
                     else null
+                }.toMap()
+
+                val hashOut = RootShell.execForOutput("sha256sum $targetArgs 2>/dev/null")
+                installedHashes = hashOut.lines().mapNotNull { line ->
+                    val parts = line.trim().split(Regex("\\s+"), limit = 2)
+                    if (parts.size == 2 && parts[0].length == 64) {
+                        parts[1].trim().removePrefix("$MODULE_DIR/") to parts[0].lowercase()
+                    } else null
                 }.toMap()
             } else {
                 AppLogger.info(
                     TAG,
                     "Installed module ($installedVersionCode) is newer than APK ($currentVersionCode); skipping asset overwrite to prevent downgrade"
                 )
-                emptyMap()
+                installedSizes = emptyMap()
+                installedHashes = emptyMap()
             }
 
             // Check if service daemon is alive
@@ -271,7 +309,9 @@ object ModuleManager {
                 currentVersionCode = currentVersionCode,
                 binExists = binExists,
                 bundledSizes = bundledSizes,
-                installedSizes = installedSizes
+                installedSizes = installedSizes,
+                bundledHashes = bundledHashes,
+                installedHashes = installedHashes
             )
 
             if (isOutdated) {
@@ -292,7 +332,7 @@ object ModuleManager {
 
     /**
      * Builds a flashable Magisk/KernelSU ZIP file containing the module files,
-     * META-INF, customize.sh, banner.png, and the running companion MountX.apk.
+     * META-INF, customize.sh, banner.png, action_icon.png, and the running companion MountX.apk.
      * Saves the ZIP file to the external Downloads directory.
      */
     suspend fun exportModuleZip(context: Context): Result<File> = withContext(Dispatchers.IO) {

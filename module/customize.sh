@@ -20,6 +20,7 @@ if [ -n "$PREV_MOD" ]; then
     ui_print "- Preserving existing configuration..."
     [ -f "$PREV_MOD/config.conf" ] && cp -f "$PREV_MOD/config.conf" /data/local/tmp/mountx_cfg.bak 2>/dev/null
     [ -f "$PREV_MOD/gamelist.conf" ] && cp -f "$PREV_MOD/gamelist.conf" /data/local/tmp/mountx_game.bak 2>/dev/null
+    [ -f "$PREV_MOD/mountpoints.conf" ] && cp -f "$PREV_MOD/mountpoints.conf" /data/local/tmp/mountx_mp.bak 2>/dev/null
 fi
 
 # 2. Check Architecture & Android API Level
@@ -41,20 +42,28 @@ elif [ -f "$ZIPFILE" ]; then
 fi
 
 APK_PENDING_REBOOT=0
+MOD_VC=$(grep -E '^versionCode=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
+CUR_APP_VC=$(dumpsys package app.mountx 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
 if [ -n "$APK_FILE" ] && [ -f "$APK_FILE" ]; then
-    ui_print "- Installing companion app (MountX.apk)..."
-    cp -f "$APK_FILE" /data/local/tmp/MountX_install.apk
-    chmod 644 /data/local/tmp/MountX_install.apk 2>/dev/null
-    pm install -r /data/local/tmp/MountX_install.apk >/dev/null 2>&1 || pm install /data/local/tmp/MountX_install.apk >/dev/null 2>&1
-    if [ $? -eq 0 ] && pm path app.mountx >/dev/null 2>&1; then
-        ui_print "  [✓] MountX app installed successfully!"
+    if [ -n "$CUR_APP_VC" ] && [ -n "$MOD_VC" ] && [ "$CUR_APP_VC" -ge "$MOD_VC" ] 2>/dev/null; then
+        ui_print "  [✓] MountX companion app is already up to date (code $CUR_APP_VC)."
         rm -f "$APK_FILE"
     else
-        APK_PENDING_REBOOT=1
-        ui_print "  [!] Package Manager unavailable now (e.g. recovery). Keeping MountX.apk for first-boot/WebUI install."
-        set_perm "$APK_FILE" 0 0 0644
+        ui_print "- Installing/updating companion app (MountX.apk)..."
+        cp -f "$APK_FILE" /data/local/tmp/MountX_install.apk
+        chmod 644 /data/local/tmp/MountX_install.apk 2>/dev/null
+        pm install -r /data/local/tmp/MountX_install.apk >/dev/null 2>&1 || pm install /data/local/tmp/MountX_install.apk >/dev/null 2>&1
+        NEW_APP_VC=$(dumpsys package app.mountx 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
+        if [ $? -eq 0 ] && pm path app.mountx >/dev/null 2>&1 && [ "${NEW_APP_VC:-0}" -ge "${MOD_VC:-0}" ] 2>/dev/null; then
+            ui_print "  [✓] MountX app synced successfully (code ${NEW_APP_VC:-ok})!"
+            rm -f "$APK_FILE"
+        else
+            APK_PENDING_REBOOT=1
+            ui_print "  [!] Package Manager unavailable or busy now. Keeping MountX.apk for first-boot/Action install."
+            set_perm "$APK_FILE" 0 0 0644
+        fi
+        rm -f /data/local/tmp/MountX_install.apk
     fi
-    rm -f /data/local/tmp/MountX_install.apk
 fi
 
 # 4. Setup Permissions
@@ -65,6 +74,7 @@ set_perm "$MODPATH/service.sh" 0 0 0755
 [ -f "$MODPATH/action.sh" ] && set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 [ -f "$MODPATH/banner.png" ] && set_perm "$MODPATH/banner.png" 0 0 0644
+[ -f "$MODPATH/action_icon.png" ] && set_perm "$MODPATH/action_icon.png" 0 0 0644
 
 # Setup standalone binaries and applets
 if [ -d "$MODPATH/bin" ]; then
@@ -96,6 +106,12 @@ if [ -f /data/local/tmp/mountx_game.bak ]; then
     rm -f /data/local/tmp/mountx_game.bak
     ui_print "  [✓] Restored user gamelist.conf"
 fi
+if [ -f /data/local/tmp/mountx_mp.bak ]; then
+    cp -f /data/local/tmp/mountx_mp.bak "$MODPATH/mountpoints.conf" 2>/dev/null
+    set_perm "$MODPATH/mountpoints.conf" 0 0 0644
+    rm -f /data/local/tmp/mountx_mp.bak
+    ui_print "  [✓] Restored user mountpoints.conf"
+fi
 
 # 5. Prepare MountX Data Directories
 mkdir -p /data/sdext2
@@ -104,7 +120,8 @@ chmod 777 /data/sdext2 2>/dev/null
 # 6. Zero-Residue Policy: Purge Installation Files & Residual Artifacts
 ui_print "- Purging installation residue (Zero-Residue Policy)..."
 rm -rf "$MODPATH/META-INF" "$MODPATH/webroot" 2>/dev/null || true
-[ "${APK_PENDING_REBOOT:-0}" -eq 0 ] && rm -f "$MODPATH/MountX.apk" 2>/dev/null || true
+[ "${APK_PENDING_REBOOT:-0}" -eq 0 ] && rm -f "$MODPATH/MountX.apk" /data/adb/modules_update/MountX/MountX.apk 2>/dev/null || true
+rm -f "$MODPATH"/*.bak* "$MODPATH"/*.tmp "$MODPATH/mountx_watchdog.log" 2>/dev/null || true
 rm -f /data/local/tmp/MountX* /data/local/tmp/mountx* 2>/dev/null || true
 rm -rf /data/adb/modules/Mountify /data/adb/modules_update/Mountify 2>/dev/null || true
 rm -f "$MODPATH/customize.sh" 2>/dev/null || true

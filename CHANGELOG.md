@@ -5,6 +5,48 @@ All notable changes to MountX will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to Semantic Versioning.
 
+## [2.3.0] - 2026-12-04
+
+### Added
+- **Interactive Volume-Key Module Action Panel**:
+  - Replaced redundant WebUI stubs with a unified, structured root Action script (`action.sh`) supporting physical Volume+ / Volume- navigation in Magisk, KernelSU, and APatch.
+  - Dynamically discovers all mounted and configured storages (MicroSD, USB OTG / SSD, External drives) with real-time `<N> MB left` headroom or `Detached` status.
+  - Audits every registered application and reports clear per-app health states (`[OK]` active vs `[!]` missing disk, incomplete SD backup, or dropped mounts) with automatic resynchronization.
+  - Offers guided companion app launching when installed, or local/GitHub APK installation when missing, and bundles `MountX.apk` directly inside the release Magisk module ZIP.
+- **Two-Way App ↔ Module Auto-Sync & Mismatch Alerts**:
+  - Added automatic bidirectional version synchronization between the companion APK and root module on in-app updates, package replacement, `action.sh` execution, and boot/service startup, while preserving `config.conf`, `gamelist.conf`, and `mountpoints.conf`.
+  - Added synchronized version mismatch alerts across the Dashboard card, persistent notification channel, `module.prop` status description, and `action.sh` prompt (including anti-downgrade guards and optional remote update checks).
+- **Root Manager Module Banner & Material 3 Action Icon**:
+  - Declared `banner=banner.png` and `actionIcon=action_icon.png` in `module.prop` with a Material 3 rounded squircle `512×512` `action_icon.png` asset synced automatically alongside scripts.
+- **Full-App Protection & Direct Split-APK Installer**:
+  - Added read-only executable APK/library mount protection with separate writable `oat/` bindings so ART profiles compile cleanly while preventing system package eviction.
+  - Added multi-APK / split-APK installation directly from external SD application backups alongside ghost package self-healing.
+- **Launcher Suspended Status Badges & Auto-Unsuspend**:
+  - Added live launcher suspension detection with inline status badges and a 1-tap `Unlock App` control in App Detail.
+  - Added post-mount and Watchdog heartbeat auto-unsuspend across all mount categories (OBB, External Data, Private Data, Cache, and APK).
+- **TempRoot & Self-Contained Storage Tooling**:
+  - Added RAM-only TempRoot safety guards, dynamic loop allocation, and enhanced Partition Tools presets with storage-aware hints.
+
+### Changed
+- **Zero-Residue Module Cleanup**:
+  - Hardened installation, boot-sync, and in-app sync cleanup across `customize.sh`, `service.sh`, and `ModuleManager` to purge installer files, legacy `.bak*`/`.tmp` backups, watchdog logs, and deferred APK copies once synchronized.
+- **F2FS Throughput & Empirically Tuned I/O Defaults**:
+  - Enabled `nodiscard` and `fsync_mode=nobarrier` F2FS mount flags with multi-kernel fallbacks and live remount upgrade to eliminate consumer MicroSD discard/barrier stalls.
+  - Replaced legacy 2048 KB / `none` defaults with empirically tuned profiles (`Balanced`: `256 KB` read-ahead, `mq-deadline`, `NR=128`, `VFS=50`, `max_sectors_kb=256`; `Gaming Ultra`: `64 KB` read-ahead, `max_sectors_kb=128`, `NR=256`, `read_expire=8ms`; `System Default`: `128 KB`), paired with `iostats=0`, `wbt_lat_usec=2000`, and F2FS `ram_thresh=10` / `readdir_ra=1`.
+- **Boot & Cold-Unlock Settlement Architecture**:
+  - Serialized mount cycles with an atomic lock directory (`/dev/.mountx_apply.d` + `/dev/.mountx_apply.lock`) across Watchdog, `service.sh` live-reload, and `action.sh`.
+  - Prioritized FBE user unlock (`CE`) detection over deep-sleep wake verification and scoped Vold settlement snapshots to emulated storage roots + `Android/data` and `Android/obb`, eliminating duplicate boot mount passes.
+  - Optimized Zygote/USAP namespace injection via single-pass `mountinfo` parsing and cached busybox resolution.
+
+### Fixed
+- **Notification Multi-Disk Label Precision & UI Preset Fidelity**:
+  - Fixed `MountNotificationManager` misidentifying an internal `dm-*` sub-mount inside an app's data folder as a separate `External Drive`, ensuring apps on the same physical storage accurately group under their single drive label.
+  - Fixed I/O preset selection in Disk Tools (`Gaming Ultra`, `Balanced`, `System Default`) so `nr_requests`, `rq_affinity`, `vfs_cache_pressure`, and `max_sectors_kb` all apply faithfully alongside `read_ahead_kb`.
+- **Zygote / USAP Stability & Watchdog Cleanliness**:
+  - Replaced external `usap` SIGTERM signals with read-only mount-namespace deduplication to prevent `ZygoteServer.runSelectLoop` POLLHUP busy-loops.
+  - Fixed `mksh` extglob delimiter parsing (`|` -> `=`) in block health probes, prevented silent module downgrades, and ensured `action.sh` cleanly terminates `getevent` timers on timeout.
+  - Hardened silent `-EIO` F2FS superblock recovery, deep-sleep disconnect handling, and BFU lockscreen mount deferral.
+
 ## [2.2.48] - 2026-11-04
 
 ### Added

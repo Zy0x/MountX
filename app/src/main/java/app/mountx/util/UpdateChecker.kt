@@ -1,11 +1,19 @@
 package app.mountx.util
 
+import android.content.Context
 import app.mountx.BuildConfig
+import app.mountx.R
 import app.mountx.data.model.UpdateInfo
+import app.mountx.root.ModuleManager
+import app.mountx.root.RootDetector
+import app.mountx.root.RootShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
@@ -61,6 +69,81 @@ class UpdateChecker @Inject constructor(
         }
     }
 
+    /**
+     * Downloads the release APK directly, validates it, performs silent root installation,
+     * and immediately synchronizes the bundled Magisk/KernelSU/APatch module scripts & daemon.
+     */
+    suspend fun downloadAndInstallUpdate(
+        context: Context,
+        info: UpdateInfo,
+        onStatus: (String) -> Unit
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!RootShell.isRootAvailable()) {
+                error("Root access required for automatic update install")
+            }
+
+            withContext(Dispatchers.Main) {
+                onStatus(context.getString(R.string.update_downloading_apk, info.latestVersion))
+            }
+
+            var apkUrl = info.directApkUrl.takeIf { it.endsWith(".apk", ignoreCase = true) }
+            if (apkUrl.isNullOrBlank()) {
+                val apiInfo = runCatching { fetchFromGitHubApi() }.getOrNull()
+                apkUrl = apiInfo?.directApkUrl?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                    ?: "https://github.com/Zy0x/MountX/releases/download/v${info.latestVersion}/MountX-v${info.latestVersion}.apk"
+            }
+
+            val cacheApk = File(context.cacheDir, "mountx_self_update.apk")
+            cacheApk.delete()
+
+            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "MountX-App")
+                connectTimeout = 15_000
+                readTimeout = 120_000
+            }
+            if (conn.responseCode !in 200..299) {
+                error("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.use { input ->
+                FileOutputStream(cacheApk).use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            val header = ByteArray(2)
+            val readLen = FileInputStream(cacheApk).use { it.read(header) }
+            if (readLen < 2 || header[0] != 'P'.code.toByte() || header[1] != 'K'.code.toByte() || cacheApk.length() < 512_000L) {
+                cacheApk.delete()
+                error("Invalid APK archive")
+            }
+
+            withContext(Dispatchers.Main) {
+                onStatus(context.getString(R.string.update_installing_apk))
+            }
+
+            val tmpRootApk = "/data/local/tmp/MountX_self_update.apk"
+            val escapedSrc = cacheApk.absolutePath.replace("'", "'\\''")
+            val installRes = RootShell.exec(
+                "cp -f '$escapedSrc' '$tmpRootApk' && chmod 644 '$tmpRootApk' && pm install -r '$tmpRootApk' 2>&1; rm -f '$tmpRootApk'"
+            )
+            cacheApk.delete()
+
+            if (!installRes.output.contains("Success", ignoreCase = true)) {
+                error(installRes.output.ifBlank { "pm install failed" })
+            }
+
+            // Immediately sync bundled module assets from updated package on device if possible
+            runCatching {
+                ModuleManager.checkAndSyncModuleSilently(context.applicationContext)
+                RootDetector.getRootAndModuleInfo(forceRefresh = true)
+            }
+            true
+        }
+    }
+
     private fun fetchFromStaticCdn(endpoint: String): UpdateInfo? {
         return try {
             val url = URL(endpoint)
@@ -76,17 +159,26 @@ class UpdateChecker @Inject constructor(
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val version = json.optString("version", "").removePrefix("v")
+            val versionCode = json.optInt("versionCode", 0)
             val changelog = json.optString("changelog", "").ifBlank { json.optString("summary", "") }
             val apkUrl = json.optString("apkUrl", "")
+            val directApk = json.optString("directApkUrl", "").ifBlank {
+                if (apkUrl.endsWith(".apk", ignoreCase = true)) apkUrl
+                else if (version.isNotBlank()) "https://github.com/Zy0x/MountX/releases/download/v$version/MountX-v$version.apk"
+                else ""
+            }
 
             val currentVersion = BuildConfig.VERSION_NAME
-            val isAvailable = isNewerVersion(version, currentVersion)
+            val isAvailable = isNewerVersion(version, currentVersion) ||
+                (versionCode > BuildConfig.VERSION_CODE && versionCode > 0)
 
             UpdateInfo(
                 latestVersion = version,
                 downloadUrl = if (apkUrl.isNotBlank()) apkUrl else "https://github.com/Zy0x/MountX/releases/latest",
                 changelog = changelog,
-                isUpdateAvailable = isAvailable
+                isUpdateAvailable = isAvailable,
+                directApkUrl = directApk,
+                latestVersionCode = versionCode
             )
         } catch (_: Exception) {
             null
@@ -113,7 +205,20 @@ class UpdateChecker @Inject constructor(
         val tagName = json.optString("tag_name", "").removePrefix("v")
         val changelog = json.optString("body", "")
 
-        // Direct users to GitHub latest release page to increase repository visits, stars, and engagement
+        var directApkUrl = ""
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetUrl = asset.optString("browser_download_url", "")
+                if (assetUrl.endsWith(".apk", ignoreCase = true)) {
+                    directApkUrl = assetUrl
+                    break
+                }
+            }
+        }
+
+        // Direct users to GitHub latest release page if opening in browser
         val htmlUrl = json.optString("html_url", "")
         val downloadUrl = if (htmlUrl.isNotBlank()) htmlUrl else "https://github.com/Zy0x/MountX/releases/latest"
 
@@ -124,7 +229,10 @@ class UpdateChecker @Inject constructor(
             latestVersion = tagName,
             downloadUrl = downloadUrl,
             changelog = changelog,
-            isUpdateAvailable = isAvailable
+            isUpdateAvailable = isAvailable,
+            directApkUrl = directApkUrl.ifBlank {
+                if (tagName.isNotBlank()) "https://github.com/Zy0x/MountX/releases/download/v$tagName/MountX-v$tagName.apk" else ""
+            }
         )
     }
 

@@ -759,14 +759,25 @@ fun SettingsScreen(
         )
     }
 
+    val isInstallingUpdate by viewModel.isInstallingUpdate.collectAsState()
+    val updateInstallStatus by viewModel.updateInstallStatus.collectAsState()
+
     updateCheckResult?.let { updateInfo ->
         UpdateOverlayDialog(
             updateInfo = updateInfo,
-            onDismiss = { viewModel.clearUpdateCheckResult() },
-            onDownload = {
+            isUpdating = isInstallingUpdate,
+            updateStatusText = updateInstallStatus,
+            onOpenReleasePage = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.downloadUrl))
                 context.startActivity(intent)
                 viewModel.clearUpdateCheckResult()
+            },
+            onDismiss = { viewModel.clearUpdateCheckResult() },
+            onDownload = {
+                viewModel.downloadAndInstallUpdateNow(updateInfo) { fallbackUrl ->
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+                    context.startActivity(intent)
+                }
             }
         )
     }

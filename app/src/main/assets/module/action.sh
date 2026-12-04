@@ -6,6 +6,8 @@ MODDIR="${0%/*}"
 CONF_FILE="${MODDIR}/config.conf"
 MP_FILE="${MODDIR}/mountpoints.conf"
 GITHUB_API="https://api.github.com/repos/Zy0x/MountX/releases/latest"
+VERSION_RAW_URL="https://raw.githubusercontent.com/Zy0x/MountX/main/version.json"
+VERSION_CDN_URL="https://cdn.jsdelivr.net/gh/Zy0x/MountX@main/version.json"
 
 ui_print() {
     echo "$1"
@@ -98,15 +100,100 @@ choose_vol_key() {
 
 fetch_text() {
     local _url="$1"
+    local _to="${2:-20}"
+    local _cto="${3:-10}"
     local _bb
     _bb=$(resolve_busybox)
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --connect-timeout 10 --max-time 20 "${_url}" 2>/dev/null && return 0
+        curl -fsSL --connect-timeout "${_cto}" --max-time "${_to}" "${_url}" 2>/dev/null && return 0
     fi
     if [ -n "${_bb}" ]; then
-        "${_bb}" wget -qO- -T 20 "${_url}" 2>/dev/null && return 0
+        "${_bb}" wget -qO- -T "${_to}" "${_url}" 2>/dev/null && return 0
     fi
     return 1
+}
+
+download_and_install_github_apk() {
+    local _after_action="${1:-launch}"
+    ui_print "  -> Fetching latest release info..."
+    local _rel_json _apk_url _rel_tag
+    _rel_json=$(fetch_text "${GITHUB_API}" 15 8)
+    _apk_url=$(echo "${_rel_json}" | grep -oE 'https://[^"]*\.apk' | head -n 1)
+    _rel_tag=$(echo "${_rel_json}" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+
+    if [ -z "${_apk_url}" ]; then
+        ui_print "  [ERR] Failed to query GitHub release."
+        ui_print "  Please check your internet connection."
+        return 1
+    fi
+
+    local _dl_apk="/data/local/tmp/MountX_dl.apk"
+    ui_print "  -> Downloading ${_rel_tag:-MountX}..."
+    if ! download_file "${_apk_url}" "${_dl_apk}"; then
+        ui_print "  [ERR] APK download failed."
+        return 1
+    fi
+
+    case "$(dd if="${_dl_apk}" bs=2 count=1 2>/dev/null)" in
+        PK*) ;;
+        *)
+            rm -f "${_dl_apk}" 2>/dev/null || true
+            ui_print "  [ERR] Downloaded APK is invalid."
+            return 1
+            ;;
+    esac
+
+    local _dl_mb
+    _dl_mb=$(awk -v b="$(stat -c%s "${_dl_apk}" 2>/dev/null || echo 0)" 'BEGIN{printf "%.1f", b/1048576}')
+    hr
+    ui_print "  Download ready (${_dl_mb} MB)"
+    ui_print "  Install MountX ${_rel_tag:-APK} now?"
+    ui_print ""
+    ui_print "  [Vol +] Yes, install & sync"
+    ui_print "  [Vol -] Cancel & delete (12s)"
+    hr
+
+    choose_vol_key 12
+    if [ $? -ne 0 ]; then
+        rm -f "${_dl_apk}" 2>/dev/null || true
+        ui_print "  -> Cancelled. Temp file removed."
+        return 2
+    fi
+
+    ui_print "  -> Installing app..."
+    if install_apk_file "${_dl_apk}"; then
+        if [ "${_after_action}" = "sync" ]; then
+            sync_module_via_app "${PKG:-app.mountx}"
+        else
+            confirm_and_launch_after_install
+        fi
+        return 0
+    else
+        rm -f "${_dl_apk}" 2>/dev/null || true
+        ui_print "  [ERR] Installation failed."
+        return 1
+    fi
+}
+
+sync_module_via_app() {
+    local _target_pkg="${1:-app.mountx}"
+    ui_print "  -> Syncing module with app..."
+    am broadcast -a app.mountx.ACTION_SYNC_MODULE -p "${_target_pkg}" >/dev/null 2>&1 || true
+    local _w=0 _new_mvc _cur_avc
+    _cur_avc=$(dumpsys package "${_target_pkg}" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
+    while [ "${_w}" -lt 6 ]; do
+        sleep 1
+        _new_mvc=$(grep -E '^versionCode=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
+        if [ -n "${_new_mvc}" ] && [ -n "${_cur_avc}" ] && [ "${_new_mvc}" = "${_cur_avc}" ]; then
+            ui_print "  [OK] App & Module synced (${_new_mvc})!"
+            return 0
+        fi
+        _w=$((_w + 1))
+    done
+    ui_print "  -> Opening app to finalize module sync..."
+    launch_app "${_target_pkg}"
+    sleep 3
+    return 0
 }
 
 download_file() {
@@ -487,8 +574,10 @@ evaluate_apps_health() {
     done
 }
 
-MOD_VER=$(grep -E '^version=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d '\r\n')
-[ -z "${MOD_VER}" ] && MOD_VER="v2.2.50"
+MOD_VER=$(grep -E '^version=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
+MOD_VC=$(grep -E '^versionCode=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
+[ -z "${MOD_VER}" ] && MOD_VER="v2.3.0"
+[ -z "${MOD_VC}" ] && MOD_VC=0
 
 PRIMARY_SD="/data/sdext2"
 [ -f "${CONF_FILE}" ] && PRIMARY_SD=$(grep -E '^SD_BASE=' "${CONF_FILE}" | cut -d= -f2 | tr -d '\r\n"')
@@ -501,6 +590,11 @@ hr
 
 PKG=$(find_installed_pkg)
 if [ -n "${PKG}" ]; then
+    APP_DUMP=$(dumpsys package "${PKG}" 2>/dev/null)
+    APP_VER=$(echo "${APP_DUMP}" | awk -F= '/versionName=/{print $2; exit}' | tr -d ' \r\t\n')
+    APP_VC=$(echo "${APP_DUMP}" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
+    [ -z "${APP_VC}" ] && APP_VC=0
+
     start_service_daemon
     wait_active_mount_cycle 25
     collect_storage_specs
@@ -524,9 +618,12 @@ if [ -n "${PKG}" ]; then
     if [ -z "${WD_PID}" ] || [ ! -d "/proc/${WD_PID}" ]; then
         WD_PID=$(pgrep -f "${MODDIR}/service.sh" 2>/dev/null | head -n 1)
     fi
-    APP_VER=$(dumpsys package "${PKG}" 2>/dev/null | awk -F= '/versionName=/{print $2; exit}' | tr -d '\r ')
 
-    ui_print "  App      : Installed (v${APP_VER:-?})"
+    ui_print "  App      : v${APP_VER:-?} (${APP_VC})"
+    ui_print "  Module   : ${MOD_VER} (${MOD_VC})"
+    if [ "${APP_VC}" -gt 0 ] && [ "${MOD_VC}" -gt 0 ] && [ "${APP_VC}" -ne "${MOD_VC}" ]; then
+        ui_print "  [!] VERSION MISMATCH DETECTED!"
+    fi
     if [ -n "${WD_PID}" ]; then
         ui_print "  Watchdog : Running (PID ${WD_PID})"
     else
@@ -541,6 +638,58 @@ if [ -n "${PKG}" ]; then
     else
         ui_print "    - No registered apps"
     fi
+
+    # 1. Local Version Mismatch Resolution (Bidirectional)
+    if [ "${APP_VC}" -gt 0 ] && [ "${MOD_VC}" -gt 0 ] && [ "${APP_VC}" -ne "${MOD_VC}" ]; then
+        hr
+        if [ "${MOD_VC}" -gt "${APP_VC}" ]; then
+            ui_print "  [!] App v${APP_VER} < Module ${MOD_VER}"
+            LOCAL_APK=$(find_local_apk)
+            if [ -n "${LOCAL_APK}" ]; then
+                ui_print "  [Vol +] Install bundled/local APK"
+                ui_print "  [Vol -] Skip (10s)"
+                choose_vol_key 10
+                if [ $? -eq 0 ]; then
+                    if install_apk_file "${LOCAL_APK}"; then
+                        sync_module_via_app "${PKG}"
+                    else
+                        ui_print "  [ERR] Failed to install APK."
+                    fi
+                fi
+            else
+                ui_print "  [Vol +] Download matching APK from GitHub"
+                ui_print "  [Vol -] Skip (10s)"
+                choose_vol_key 10
+                [ $? -eq 0 ] && download_and_install_github_apk "sync"
+            fi
+        else
+            ui_print "  [!] Module ${MOD_VER} < App v${APP_VER}"
+            ui_print "  [Vol +] Sync module to match App now"
+            ui_print "  [Vol -] Skip (10s)"
+            choose_vol_key 10
+            [ $? -eq 0 ] && sync_module_via_app "${PKG}"
+        fi
+    fi
+
+    # 2. Fast Lightweight Online Update Check (<= 3s timeout; silent when offline/latest)
+    REM_JSON=$(fetch_text "${VERSION_RAW_URL}" 3 2)
+    [ -z "${REM_JSON}" ] && REM_JSON=$(fetch_text "${VERSION_CDN_URL}" 3 2)
+    REM_VER=$(echo "${REM_JSON}" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -d 'v\r ')
+    REM_VC=$(echo "${REM_JSON}" | sed -n 's/.*"versionCode"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' | head -n 1)
+    if [ -n "${REM_VC}" ] && { [ "${REM_VC}" -gt "${APP_VC}" ] || [ "${REM_VC}" -gt "${MOD_VC}" ]; } 2>/dev/null; then
+        hr
+        ui_print "  Update   : v${REM_VER} (${REM_VC}) available!"
+        ui_print "  [Vol +] Update App & Module now"
+        ui_print "  [Vol -] Skip (8s)"
+        hr
+        choose_vol_key 8
+        if [ $? -eq 0 ]; then
+            download_and_install_github_apk "sync"
+            hr
+            exit 0
+        fi
+    fi
+
     hr
     ui_print "  Open MountX app now?"
     ui_print "  [Vol +] Yes, open app"
@@ -609,63 +758,6 @@ if [ $? -ne 0 ]; then
     exit 0
 fi
 
-ui_print "  -> Fetching latest release info..."
-REL_JSON=$(fetch_text "${GITHUB_API}")
-APK_URL=$(echo "${REL_JSON}" | grep -oE 'https://[^"]*\.apk' | head -n 1)
-REL_TAG=$(echo "${REL_JSON}" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-
-if [ -z "${APK_URL}" ]; then
-    ui_print "  [ERR] Failed to query GitHub release."
-    ui_print "  Please check your internet connection."
-    hr
-    exit 1
-fi
-
-DL_APK="/data/local/tmp/MountX_dl.apk"
-ui_print "  -> Downloading ${REL_TAG:-MountX}..."
-
-if ! download_file "${APK_URL}" "${DL_APK}"; then
-    ui_print "  [ERR] APK download failed."
-    hr
-    exit 1
-fi
-
-case "$(dd if="${DL_APK}" bs=2 count=1 2>/dev/null)" in
-    PK*) ;;
-    *)
-        rm -f "${DL_APK}" 2>/dev/null || true
-        ui_print "  [ERR] Downloaded APK is invalid."
-        hr
-        exit 1
-        ;;
-esac
-
-DL_MB=$(awk -v b="$(stat -c%s "${DL_APK}" 2>/dev/null || echo 0)" 'BEGIN{printf "%.1f", b/1048576}')
-hr
-ui_print "  Download ready (${DL_MB} MB)"
-ui_print "  Install MountX ${REL_TAG:-APK} now?"
-ui_print ""
-ui_print "  [Vol +] Yes, install now"
-ui_print "  [Vol -] Cancel & delete (12s)"
-hr
-
-choose_vol_key 12
-if [ $? -ne 0 ]; then
-    rm -f "${DL_APK}" 2>/dev/null || true
-    ui_print "  -> Cancelled. Temp file removed."
-    hr
-    exit 0
-fi
-
-ui_print "  -> Installing app..."
-if install_apk_file "${DL_APK}"; then
-    confirm_and_launch_after_install
-else
-    rm -f "${DL_APK}" 2>/dev/null || true
-    ui_print "  [ERR] Installation failed."
-    hr
-    exit 1
-fi
-
+download_and_install_github_apk "launch"
 hr
 exit 0

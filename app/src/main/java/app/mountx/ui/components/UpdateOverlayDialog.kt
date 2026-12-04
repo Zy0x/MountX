@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -430,6 +431,9 @@ fun ChangelogCalloutView(
 @Composable
 fun UpdateOverlayDialog(
     updateInfo: UpdateInfo,
+    isUpdating: Boolean = false,
+    updateStatusText: String? = null,
+    onOpenReleasePage: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -664,16 +668,41 @@ fun UpdateOverlayDialog(
                     }
                 }
 
+                if (!updateStatusText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isUpdating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = updateStatusText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Actions: Later vs Download
+                // Actions: Later / Release Page vs Download & Install
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = if (onOpenReleasePage != null && !isUpdating) onOpenReleasePage else onDismiss,
+                        enabled = !isUpdating,
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -682,7 +711,10 @@ fun UpdateOverlayDialog(
                             .height(38.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.update_btn_later),
+                            text = stringResource(
+                                if (onOpenReleasePage != null) R.string.update_btn_open_release
+                                else R.string.update_btn_later
+                            ),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -691,6 +723,7 @@ fun UpdateOverlayDialog(
 
                     Button(
                         onClick = onDownload,
+                        enabled = !isUpdating,
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -701,14 +734,22 @@ fun UpdateOverlayDialog(
                             .weight(1f)
                             .height(38.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        if (isUpdating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.update_btn_download),
+                            text = stringResource(R.string.update_btn_install_now),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )

@@ -26,6 +26,12 @@ class AboutViewModel @Inject constructor(
     private val _checkError = MutableStateFlow<String?>(null)
     val checkError: StateFlow<String?> = _checkError.asStateFlow()
 
+    private val _isInstallingUpdate = MutableStateFlow(false)
+    val isInstallingUpdate: StateFlow<Boolean> = _isInstallingUpdate.asStateFlow()
+
+    private val _updateStatusText = MutableStateFlow<String?>(null)
+    val updateStatusText: StateFlow<String?> = _updateStatusText.asStateFlow()
+
     fun checkForUpdate() {
         viewModelScope.launch {
             _isChecking.value = true
@@ -36,6 +42,26 @@ class AboutViewModel @Inject constructor(
                 _updateInfo.value = result.getOrNull()
             } else {
                 _checkError.value = result.exceptionOrNull()?.message ?: context.getString(app.mountx.R.string.update_check_failed)
+            }
+        }
+    }
+
+    fun installUpdate(info: UpdateInfo, onFallbackOpenBrowser: (String) -> Unit) {
+        if (_isInstallingUpdate.value) return
+        viewModelScope.launch {
+            _isInstallingUpdate.value = true
+            _checkError.value = null
+            val res = updateChecker.downloadAndInstallUpdate(context, info) { status ->
+                _updateStatusText.value = status
+            }
+            _isInstallingUpdate.value = false
+            if (res.isSuccess) {
+                _updateStatusText.value = context.getString(app.mountx.R.string.update_install_success, info.latestVersion)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "error"
+                _checkError.value = context.getString(app.mountx.R.string.update_install_failed_fallback, err)
+                _updateStatusText.value = null
+                onFallbackOpenBrowser(info.downloadUrl)
             }
         }
     }

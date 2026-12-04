@@ -75,6 +75,8 @@ fun AboutScreen(
     val isChecking by viewModel.isChecking.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
     val checkError by viewModel.checkError.collectAsState()
+    val isInstallingUpdate by viewModel.isInstallingUpdate.collectAsState()
+    val updateStatusText by viewModel.updateStatusText.collectAsState()
 
     var showChangelogDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
@@ -187,9 +189,12 @@ fun AboutScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Button(
                                     onClick = {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo!!.downloadUrl))
-                                        context.startActivity(intent)
+                                        viewModel.installUpdate(updateInfo!!) { fallbackUrl ->
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+                                            context.startActivity(intent)
+                                        }
                                     },
+                                    enabled = !isInstallingUpdate,
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
@@ -197,7 +202,13 @@ fun AboutScreen(
                                         .fillMaxWidth()
                                         .height(36.dp)
                                 ) {
-                                    Text(stringResource(R.string.about_download_update), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    if (isInstallingUpdate) {
+                                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(updateStatusText ?: stringResource(R.string.update_installing_apk), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Text(stringResource(R.string.update_btn_install_now), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             } else {
                                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f

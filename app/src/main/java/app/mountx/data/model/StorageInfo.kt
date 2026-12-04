@@ -216,6 +216,7 @@ data class AppStatus(
     val rootSolution: RootSolution = RootSolution.NONE,
     val isModuleInstalled: Boolean = false,
     val moduleVersion: String = "",
+    val moduleVersionCode: Int = 0,
     val storageInfo: StorageInfo? = null,
     val mountedGamesCount: Int = 0,
     val totalGamesCount: Int = 0
@@ -226,7 +227,9 @@ data class UpdateInfo(
     val latestVersion: String,
     val downloadUrl: String,
     val changelog: String,
-    val isUpdateAvailable: Boolean
+    val isUpdateAvailable: Boolean,
+    val directApkUrl: String = "",
+    val latestVersionCode: Int = 0
 )
 
 /** Result of a shell command execution */

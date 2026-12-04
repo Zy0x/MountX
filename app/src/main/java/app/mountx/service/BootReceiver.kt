@@ -50,8 +50,9 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             val isUnlock = action == Intent.ACTION_USER_UNLOCKED
-            // Allow ACTION_USER_UNLOCKED to execute even if boot completed was already recorded
-            if (action != Intent.ACTION_MY_PACKAGE_REPLACED && !isUnlock && hasHandledBoot) {
+            val isPackageReplaced = action == Intent.ACTION_MY_PACKAGE_REPLACED
+            // Allow ACTION_USER_UNLOCKED and ACTION_MY_PACKAGE_REPLACED even if boot completed was already recorded
+            if (!isPackageReplaced && !isUnlock && hasHandledBoot) {
                 return
             }
             if (action == Intent.ACTION_BOOT_COMPLETED || isUnlock) {
@@ -60,7 +61,7 @@ class BootReceiver : BroadcastReceiver() {
 
             // Never hold BroadcastReceiver.goAsync() open across long module boot waits (avoids BroadcastQueue ANR)
             try {
-                MountService.startPostBootSync(context, isUnlock)
+                MountService.startPostBootSync(context, isUnlock, isPackageReplaced)
                 return
             } catch (_: Exception) {
                 // Fallback if OEM background FGS launch is restricted (e.g. USER_UNLOCKED before allowlist applies)

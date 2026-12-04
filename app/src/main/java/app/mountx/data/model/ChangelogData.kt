@@ -56,12 +56,87 @@ data class ChangelogRelease(
 
 object ChangelogHistory {
     val releases: List<ChangelogRelease> = listOf(
-        // ── v2.2.50 (Latest) ──
+        // ── v2.3.0 (Latest) ──
+        ChangelogRelease(
+            version = "v2.3.0",
+            releaseDate = "04 Dec 2026",
+            summary = "Two-Way App/Module Auto-Sync, Zero-Residue Cleanup, Smart Volume-Key Action Panel, Material 3 Action Icon, Atomic Boot Serialization & Verified I/O Profiles",
+            isLatest = true,
+            categories = listOf(
+                CategoryChange(
+                    category = ChangeCategoryType.ADDED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Interactive Volume-Key Module Action Panel & Companion Bundle",
+                            details = listOf(
+                                "Unified module control into an interactive English Action panel supporting physical Volume+ / Volume- confirmation across Magisk, KernelSU, and APatch.",
+                                "Added dynamic multi-storage discovery (MicroSD, USB OTG/SSD, External drives) with live free-space readout alongside per-app mount health status.",
+                                "Bundled MountX.apk inside the release module archive with automatic local detection and fallback GitHub APK download/install when missing."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Two-Way App/Module Auto-Sync & Mismatch Alerts",
+                            details = listOf(
+                                "Added automatic bidirectional sync on in-app updates, APK package replacements, action triggers, and boot/service checks while preserving config.conf, gamelist.conf, and mountpoints.conf.",
+                                "Added unified version mismatch detection and action alerts across the Dashboard banner, persistent notification channel, module.prop status description, and action.sh (with anti-downgrade protection and remote update checks)."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Root Manager Banner & Material 3 Action Icon",
+                            details = listOf(
+                                "Declared banner=banner.png and actionIcon=action_icon.png in module.prop alongside a bespoke 512x512 Material 3 rounded squircle action_icon.png asset synced via SHA-256 verification."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Full-App SD Protection & Direct Split-APK Support",
+                            details = listOf(
+                                "Protected external APK and native library bindings read-only/executable while keeping a writable oat/ bind for ART optimization.",
+                                "Added multi-APK and split-APK installation from external backups alongside automatic ghost package recovery."
+                            )
+                        )
+                    )
+                ),
+                CategoryChange(
+                    category = ChangeCategoryType.IMPROVED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Atomic Cold-Boot Serialization, Vold Settlement & Verified I/O Profiles",
+                            details = listOf(
+                                "Added atomic mount cycle locking across Watchdog, live-reload service runs, and action triggers to prevent overlapping bind-mount passes.",
+                                "Scoped emulated storage settlement checks cleanly to storage roots and prioritized FBE user unlock handling ahead of deep-sleep checks for fast, single-pass post-unlock mounting.",
+                                "Replaced legacy 2048KB defaults with Gaming Ultra (64KB read-ahead, 128KB max_sectors_kb, 8ms read_expire), Balanced (256KB, mq-deadline, NR=128), and Default (128KB) presets plus F2FS ram_thresh/readdir_ra and wbt_lat_usec optimizations."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Zero-Residue Module Directory Cleanup",
+                            details = listOf(
+                                "Hardened post-install, boot-sync, and in-app cleanup across customize.sh, service.sh, and ModuleManager to remove installer metadata, legacy .bak*/.tmp backups, watchdog logs, and deferred APK copies once version-aligned."
+                            )
+                        )
+                    )
+                ),
+                CategoryChange(
+                    category = ChangeCategoryType.FIXED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Multi-Disk Notification Labeling, I/O Preset Fidelity & Shell Hardening",
+                            details = listOf(
+                                "Fixed notification disk resolution matching internal dm-* nested sub-mounts as spurious External Drives instead of the app's true external storage device.",
+                                "Fixed I/O preset buttons in Disk Tools to apply full nr_requests, rq_affinity, vfs_cache_pressure, and max_sectors_kb values rather than only read-ahead and scheduler.",
+                                "Replaced external USAP termination signals with mount-namespace deduplication to prevent Zygote POLLHUP CPU spikes.",
+                                "Fixed mksh delimiter parsing in storage I/O health probes, prevented module asset downgrades, and ensured action prompts exit cleanly on timeout."
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        // ── v2.2.50 ──
         ChangelogRelease(
             version = "v2.2.50",
             releaseDate = "26 Nov 2026",
             summary = "High-Throughput F2FS MicroSD Mount Pipeline (nodiscard + fsync_mode=nobarrier), 1024KB DMA Burst Unlock & mq-deadline Auto-Mapping",
-            isLatest = true,
+            isLatest = false,
             categories = listOf(
                 CategoryChange(
                     category = ChangeCategoryType.IMPROVED,

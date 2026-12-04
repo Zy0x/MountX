@@ -91,10 +91,11 @@ External storage buses (e.g., SDR104 MicroSD controllers operating up to 208 MHz
 
 | Parameter | Path | MountX Optimized Value | Purpose |
 |---|---|---|---|
-| `read_ahead_kb` | `/sys/block/<dev>/queue/read_ahead_kb` | `512` – `2048` KB | Pre-fetches large texture blocks into memory cache before the game requests them. |
-| `scheduler` | `/sys/block/<dev>/queue/scheduler` | `noop` / `deadline` / `kyber` | Bypasses complex CPU scheduling queues for low-latency solid-state storage. |
+| `read_ahead_kb` | `/sys/block/<dev>/queue/read_ahead_kb` | `64` – `256` KB | `64 KB` avoids read-amplification during random game streaming; `256 KB` balances daily & sequential loads. |
+| `scheduler` | `/sys/block/<dev>/queue/scheduler` | `mq-deadline` / `deadline` | Prioritizes foreground asset reads (`read_expire=8–10ms`) over background writeback flushes. |
 | `rq_affinity` | `/sys/block/<dev>/queue/rq_affinity` | `2` | Pins I/O completion interrupts to the CPU core that initiated the request. |
-| `nr_requests` | `/sys/block/<dev>/queue/nr_requests` | `256` | Increases queue depth for high-throughput batch operations. |
+| `nr_requests` | `/sys/block/<dev>/queue/nr_requests` | `128` – `256` | Keeps queue depth bounded cleanly (`128` Balanced, `256` Gaming Ultra). |
+| `max_sectors_kb` | `/sys/block/<dev>/queue/max_sectors_kb` | `128` – `256` KB | Caps DMA burst size (`128 KB` Gaming Ultra) to avoid head-of-line read stalls on the card bus. |
 
 ---
 

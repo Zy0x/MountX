@@ -52,6 +52,7 @@ class DashboardViewModel @Inject constructor(
     private val mountManager: MountManager,
     private val systemSyncMonitor: app.mountx.service.SystemSyncMonitor,
     private val mountNotificationManager: app.mountx.service.MountNotificationManager,
+    private val updateChecker: app.mountx.util.UpdateChecker,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -93,6 +94,28 @@ class DashboardViewModel @Inject constructor(
     private val _moduleVersion = MutableStateFlow("")
     val moduleVersion: StateFlow<String> = _moduleVersion.asStateFlow()
 
+    private val _moduleVersionCode = MutableStateFlow(0)
+    val moduleVersionCode: StateFlow<Int> = _moduleVersionCode.asStateFlow()
+
+    private val _availableAppUpdate = MutableStateFlow<app.mountx.data.model.UpdateInfo?>(null)
+    val availableAppUpdate: StateFlow<app.mountx.data.model.UpdateInfo?> = _availableAppUpdate.asStateFlow()
+
+    private val _isUpdatingApp = MutableStateFlow(false)
+    val isUpdatingApp: StateFlow<Boolean> = _isUpdatingApp.asStateFlow()
+
+    private val _appUpdateStatusText = MutableStateFlow<String?>(null)
+    val appUpdateStatusText: StateFlow<String?> = _appUpdateStatusText.asStateFlow()
+
+    private val _isSyncingModule = MutableStateFlow(false)
+    val isSyncingModule: StateFlow<Boolean> = _isSyncingModule.asStateFlow()
+
+    private val _moduleSyncToast = MutableStateFlow<String?>(null)
+    val moduleSyncToast: StateFlow<String?> = _moduleSyncToast.asStateFlow()
+
+    fun consumeModuleSyncToast() {
+        _moduleSyncToast.value = null
+    }
+
     private val _allDisks = MutableStateFlow<List<app.mountx.data.model.SdCardDiskInfo>>(storageRepository.getCachedDisks())
     val allDisks: StateFlow<List<app.mountx.data.model.SdCardDiskInfo>> = _allDisks.asStateFlow()
 
@@ -120,13 +143,22 @@ class DashboardViewModel @Inject constructor(
         _rootSolution,
         _isModuleInstalled,
         _moduleVersion,
+        _moduleVersionCode,
         storageInfo,
         games
-    ) { root, module, ver, storage, gameList ->
+    ) { arr ->
+        val root = arr[0] as RootSolution
+        val module = arr[1] as Boolean
+        val ver = arr[2] as String
+        val verCode = arr[3] as Int
+        val storage = arr[4] as app.mountx.data.model.StorageInfo?
+        @Suppress("UNCHECKED_CAST")
+        val gameList = arr[5] as List<GameEntry>
         AppStatus(
             rootSolution = root,
             isModuleInstalled = module,
             moduleVersion = ver,
+            moduleVersionCode = verCode,
             storageInfo = storage,
             mountedGamesCount = gameList.count { it.mountStatus == MountStatus.MOUNTED },
             totalGamesCount = gameList.size
@@ -175,6 +207,7 @@ class DashboardViewModel @Inject constructor(
                 _rootSolution.value = info.rootSolution
                 _isModuleInstalled.value = info.isModuleInstalled
                 _moduleVersion.value = info.moduleVersion
+                _moduleVersionCode.value = info.moduleVersionCode
 
                 if (force) {
                     storageRepository.refreshStorage()
@@ -459,6 +492,72 @@ class DashboardViewModel @Inject constructor(
 
     suspend fun isGameRunning(packageName: String): Boolean {
         return gameRepository.isGameRunning(packageName)
+    }
+
+    fun syncOutdatedModule() {
+        if (_isSyncingModule.value) return
+        viewModelScope.launch {
+            _isSyncingModule.value = true
+            try {
+                val res = app.mountx.root.ModuleManager.installModuleDirectly(context)
+                if (res.isSuccess) {
+                    _moduleSyncToast.value = context.getString(
+                        R.string.dashboard_module_sync_done,
+                        app.mountx.BuildConfig.VERSION_NAME
+                    )
+                    mountNotificationManager.syncActiveMountNotification()
+                } else {
+                    _moduleSyncToast.value = res.exceptionOrNull()?.message ?: "Sync failed"
+                }
+            } finally {
+                _isSyncingModule.value = false
+                refresh(force = true)
+            }
+        }
+    }
+
+    fun openAppUpdateCheck() {
+        viewModelScope.launch {
+            val res = updateChecker.checkForUpdate(force = true)
+            if (res.isSuccess) {
+                val info = res.getOrNull()
+                if (info != null && (info.isUpdateAvailable || info.latestVersion.isNotBlank())) {
+                    _availableAppUpdate.value = info
+                }
+            } else {
+                _moduleSyncToast.value = res.exceptionOrNull()?.message ?: context.getString(R.string.update_check_failed)
+            }
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        if (!_isUpdatingApp.value) {
+            _availableAppUpdate.value = null
+            _appUpdateStatusText.value = null
+        }
+    }
+
+    fun installAppUpdateNow(info: app.mountx.data.model.UpdateInfo, onFallbackBrowser: (String) -> Unit) {
+        if (_isUpdatingApp.value) return
+        viewModelScope.launch {
+            _isUpdatingApp.value = true
+            val res = updateChecker.downloadAndInstallUpdate(context, info) { status ->
+                _appUpdateStatusText.value = status
+            }
+            _isUpdatingApp.value = false
+            if (res.isSuccess) {
+                _moduleSyncToast.value = context.getString(R.string.update_install_success, info.latestVersion)
+                _availableAppUpdate.value = null
+                _appUpdateStatusText.value = null
+                refresh(force = true)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "error"
+                _moduleSyncToast.value = context.getString(R.string.update_install_failed_fallback, err)
+                _availableAppUpdate.value = null
+                _appUpdateStatusText.value = null
+                onFallbackBrowser(info.downloadUrl)
+            }
+        }
     }
 
     fun directMountWithOptions(game: GameEntry, selectedPoints: List<MountPointConfig>, targetBase: String) {

@@ -192,22 +192,62 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        var isDownloadingUpdate by remember { mutableStateOf(false) }
+                        var updateStatusText by remember { mutableStateOf<String?>(null) }
+
                         availableUpdateInfo?.let { updateInfo ->
                             UpdateOverlayDialog(
                                 updateInfo = updateInfo,
-                                onDismiss = {
-                                    lifecycleScope.launch {
-                                        appPreferences.setLastDismissedUpdateVersion(updateInfo.latestVersion)
-                                    }
-                                    availableUpdateInfo = null
-                                },
-                                onDownload = {
+                                isUpdating = isDownloadingUpdate,
+                                updateStatusText = updateStatusText,
+                                onOpenReleasePage = {
                                     val intent = android.content.Intent(
                                         android.content.Intent.ACTION_VIEW,
                                         android.net.Uri.parse(updateInfo.downloadUrl)
                                     )
                                     startActivity(intent)
                                     availableUpdateInfo = null
+                                },
+                                onDismiss = {
+                                    if (!isDownloadingUpdate) {
+                                        lifecycleScope.launch {
+                                            appPreferences.setLastDismissedUpdateVersion(updateInfo.latestVersion)
+                                        }
+                                        availableUpdateInfo = null
+                                        updateStatusText = null
+                                    }
+                                },
+                                onDownload = {
+                                    if (isDownloadingUpdate) return@UpdateOverlayDialog
+                                    isDownloadingUpdate = true
+                                    lifecycleScope.launch {
+                                        val res = updateChecker.downloadAndInstallUpdate(this@MainActivity, updateInfo) { status ->
+                                            updateStatusText = status
+                                        }
+                                        isDownloadingUpdate = false
+                                        if (res.isSuccess) {
+                                            updateStatusText = getString(R.string.update_install_success, updateInfo.latestVersion)
+                                            android.widget.Toast.makeText(
+                                                this@MainActivity,
+                                                updateStatusText,
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                            availableUpdateInfo = null
+                                        } else {
+                                            val err = res.exceptionOrNull()?.message ?: "unknown error"
+                                            android.widget.Toast.makeText(
+                                                this@MainActivity,
+                                                getString(R.string.update_install_failed_fallback, err),
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                            val intent = android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(updateInfo.downloadUrl)
+                                            )
+                                            startActivity(intent)
+                                            availableUpdateInfo = null
+                                        }
+                                    }
                                 }
                             )
                         }
