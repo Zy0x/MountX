@@ -414,32 +414,46 @@ _probe_sd_io_healthy() {
     local _max_attempts="${3:-3}"
     local _attempt=0
     local _mnt_line _mnt_src _mnt_opts
-    _mnt_line=$(awk -v t="${_base}" '$2 == t {print $1 "=" $4; exit}' /proc/mounts 2>/dev/null)
-    _mnt_src="${_mnt_line%%=*}"
-    _mnt_opts="${_mnt_line#*=}"
+    _SD_PROBE_FAIL_REASON=""
     while [ ${_attempt} -lt "${_max_attempts}" ]; do
         local _ok=1
+        _mnt_line=$(awk -v t="${_base}" '$2 == t {print $1 "=" $4; exit}' /proc/mounts 2>/dev/null)
+        _mnt_src="${_mnt_line%%=*}"
+        _mnt_opts="${_mnt_line#*=}"
         if [ -n "${_blk}" ] && [ ! -b "${_blk}" ]; then
             _ok=0
+            _SD_PROBE_FAIL_REASON="blk_missing"
         fi
         case "${_mnt_src}" in
             /dev/block/*)
-                [ ! -b "${_mnt_src}" ] && _ok=0
+                if [ ! -b "${_mnt_src}" ]; then
+                    _ok=0
+                    _SD_PROBE_FAIL_REASON="mnt_src_missing"
+                fi
                 ;;
         esac
-        if [ -z "${_mnt_line}" ] || echo "${_mnt_opts}" | grep -qE '(^|,)ro(,|$)'; then
-            _ok=0
+        if [ ${_ok} -eq 1 ]; then
+            if [ -z "${_mnt_line}" ]; then
+                _ok=0
+                _SD_PROBE_FAIL_REASON="not_mounted"
+            elif echo "${_mnt_opts}" | grep -qE '(^|,)ro(,|$)'; then
+                _ok=0
+                _SD_PROBE_FAIL_REASON="ro_mount"
+            fi
         fi
         if [ ${_ok} -eq 1 ] && [ -n "${_blk}" ]; then
             if ! dd if="${_blk}" of=/dev/null bs=4096 count=1 2>/dev/null; then
                 _ok=0
+                _SD_PROBE_FAIL_REASON="dd_eio"
             fi
         fi
         if [ ${_ok} -eq 1 ] && [ -n "${_base}" ]; then
             if ! ls "${_base}" >/dev/null 2>&1; then
                 _ok=0
+                _SD_PROBE_FAIL_REASON="ls_base_fail"
             elif [ -d "${_base}/MountX" ] && ! ls "${_base}/MountX" >/dev/null 2>&1; then
                 _ok=0
+                _SD_PROBE_FAIL_REASON="ls_mountx_fail"
             else
                 # Kernel write + unlink check catches F2FS SBI_IS_SHUTDOWN (-EIO) & silent write-aborted superblocks
                 local _rw_probe="${_base}/.mountx/.rw_probe_$$"
@@ -452,11 +466,13 @@ _probe_sd_io_healthy() {
                         rm -f "${_rw_probe}" 2>/dev/null
                     else
                         _ok=0
+                        _SD_PROBE_FAIL_REASON="rw_touch_fail"
                     fi
                 fi
             fi
         fi
         if [ ${_ok} -eq 1 ]; then
+            _SD_PROBE_FAIL_REASON=""
             return 0
         fi
         _attempt=$((_attempt + 1))
@@ -2943,18 +2959,85 @@ mount_watchdog() {
         done
     }
 
+    _mx_pkg_mounted_on_blk() {
+        local _pkg="$1"
+        local _d1="$2"
+        local _d2="$3"
+        local _sb="$4"
+        local _loops="$5"
+        local _pids="$6"
+        local _mf _pp
+        for _mf in /proc/1/mounts /proc/mounts; do
+            [ -r "${_mf}" ] || continue
+            if awk -v pkg="${_pkg}" -v d1="${_d1}" -v d2="${_d2}" -v sb="${_sb}" -v loops="${_loops}" '
+                ($1 == d1 || (d2 != "" && $1 == d2) || (loops != "" && index(loops, " " $1 " ") > 0)) && $2 != sb {
+                    t = $2
+                    pl = length(pkg)
+                    tl = length(t)
+                    if ((tl > pl && substr(t, tl - pl) == "/" pkg) || index(t, "/" pkg "/") > 0) {
+                        found = 1; exit 0
+                    }
+                }
+                END { exit(found ? 0 : 1) }
+            ' "${_mf}" 2>/dev/null; then
+                return 0
+            fi
+        done
+        for _pp in ${_pids}; do
+            _mf="/proc/${_pp}/mounts"
+            [ -r "${_mf}" ] || continue
+            if awk -v pkg="${_pkg}" -v d1="${_d1}" -v d2="${_d2}" -v sb="${_sb}" -v loops="${_loops}" '
+                ($1 == d1 || (d2 != "" && $1 == d2) || (loops != "" && index(loops, " " $1 " ") > 0)) && $2 != sb {
+                    t = $2
+                    pl = length(pkg)
+                    tl = length(t)
+                    if ((tl > pl && substr(t, tl - pl) == "/" pkg) || index(t, "/" pkg "/") > 0) {
+                        found = 1; exit 0
+                    }
+                }
+                END { exit(found ? 0 : 1) }
+            ' "${_mf}" 2>/dev/null; then
+                return 0
+            fi
+        done
+        return 1
+    }
+
     _mx_detach_block_namespaces() {
         local _blk="$1"
         local _base="$2"
-        local _rblk _needle _seen_ns _mf _pid _ns _z64 _z32 _ppid _cmd _uid _oom _mpkg _bg=0
+        local _rblk _needle _seen_ns _mf _pid _ns _z64 _z32 _ppid _cmd _uid _oom _mpkg _pkg_pids _sb _base_loops _lrow _ldev _pinned _lpath _fdp _bg=0
         [ -z "${_blk}" ] && _blk=$(awk -v t="${_base}" '$2 == t {print $1; exit}' /proc/1/mounts 2>/dev/null)
         [ -z "${_blk}" ] && _blk=$(awk -v t="${_base}" '$2 == t {print $1; exit}' /proc/mounts 2>/dev/null)
         _rblk=$(readlink -f "${_blk}" 2>/dev/null || echo "${_blk}")
+        _sb="${_base%/}"
 
-        # Gracefully stop only MountX-managed apps before resetting the block superblock
-        if [ -f "${MOUNTPOINTS_FILE}" ]; then
+        _base_loops=" "
+        if [ -n "${_sb}" ]; then
+            while IFS= read -r _lrow; do
+                [ -n "${_lrow}" ] || continue
+                case "${_lrow}" in
+                    *"(${_sb}/"*)
+                        _ldev="${_lrow%%:*}"
+                        [ -n "${_ldev}" ] && _base_loops="${_base_loops}${_ldev} "
+                        ;;
+                esac
+            done <<__MX_LOOPS__
+$(losetup -a 2>/dev/null)
+__MX_LOOPS__
+        fi
+        [ "${_base_loops}" = " " ] && _base_loops=""
+
+        # Gracefully stop ONLY running apps actually mounted on the detaching block device (or loop container under _base/)
+        if [ -f "${MOUNTPOINTS_FILE}" ] && [ -n "${_rblk:-${_blk}}" ]; then
             for _mpkg in $(awk -F'|' '!/^#/ && $1 != "" {print $1}' "${MOUNTPOINTS_FILE}" 2>/dev/null | sort -u); do
-                [ -n "${_mpkg}" ] && am force-stop "${_mpkg}" >/dev/null 2>&1 || true
+                [ -n "${_mpkg}" ] || continue
+                _pkg_pids=$(pidof "${_mpkg}" 2>/dev/null)
+                [ -n "${_pkg_pids}" ] || continue
+                if _mx_pkg_mounted_on_blk "${_mpkg}" "${_rblk:-${_blk}}" "${_blk}" "${_sb}" "${_base_loops}" "${_pkg_pids}"; then
+                    log_info "[Watchdog] Stopping active app ${_mpkg} mounted on ${_rblk:-${_blk}} before detach..."
+                    am force-stop "${_mpkg}" >/dev/null 2>&1 || true
+                fi
             done
         fi
 
@@ -2999,7 +3082,7 @@ __MX_DETACH__
         done
         wait
 
-        # Recycle ONLY non-persistent user app PIDs still pinning buried mounts (NEVER kill SystemUI, Phone, MediaProvider, etc.)
+        # Recycle ONLY non-persistent user app PIDs still actively pinning a bind-mount or open fd/cwd on _base (NEVER kill innocent Zygote-inheriting apps)
         _z64=$(pidof zygote64 2>/dev/null)
         _z32=$(pidof zygote 2>/dev/null)
         for _mf in $(grep -l -F "${_needle}" /proc/[0-9]*/mounts 2>/dev/null); do
@@ -3017,6 +3100,24 @@ __MX_DETACH__
                     case "${_cmd}" in
                         *system_server*|*webview_zygote*|*_zygote*|*systemui*|*com.android.phone*|*providers.media*|*externalstorage*|*launcher*|*app.mountx*) continue ;;
                     esac
+                    _pinned=0
+                    if awk -v d1="${_needle}" -v d2="${_blk}" -v sb="${_sb}" '($1 == d1 || (d2 != "" && $1 == d2)) && $2 != sb { found = 1; exit 0 } END { exit(found ? 0 : 1) }' "/proc/${_pid}/mounts" 2>/dev/null; then
+                        _pinned=1
+                    elif [ -n "${_sb}" ]; then
+                        _lpath=$(readlink "/proc/${_pid}/cwd" 2>/dev/null)
+                        case "${_lpath}" in "${_sb}/"*) _pinned=1 ;; esac
+                        if [ "${_pinned}" -eq 0 ]; then
+                            for _fdp in /proc/"${_pid}"/fd/*; do
+                                [ -L "${_fdp}" ] || continue
+                                _lpath=$(readlink "${_fdp}" 2>/dev/null)
+                                case "${_lpath}" in "${_sb}/"*) _pinned=1; break ;; esac
+                            done
+                        fi
+                    fi
+                    if [ "${_pinned}" -eq 0 ]; then
+                        [ -n "${_sb}" ] && nsenter --mount="/proc/${_pid}/ns/mnt" -- umount -l "${_sb}" 2>/dev/null || true
+                        continue
+                    fi
                     kill -9 "${_pid}" 2>/dev/null || true
                     ;;
             esac
@@ -3147,7 +3248,7 @@ __MX_DETACH__
 
         if [ -n "${blk_dev}" ] && mx_is_mounted "${SD_BASE}"; then
             if ! _probe_sd_io_healthy "${blk_dev}" "${SD_BASE}" 3; then
-                log_error "[Watchdog] CRITICAL: Live block/filesystem I/O probe failed on ${blk_dev} (${SD_BASE})!"
+                log_error "[Watchdog] CRITICAL: Live block/filesystem I/O probe failed on ${blk_dev} (${SD_BASE}) [reason=${_SD_PROBE_FAIL_REASON:-unknown}]!"
                 io_error=1
             fi
         fi
