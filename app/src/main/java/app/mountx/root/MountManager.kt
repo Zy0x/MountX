@@ -1019,220 +1019,7 @@ __MX_ZC__
                 }
             }
 
-            // Never bind-mount when zero external categories are enabled, when a required source is missing,
-            // or when an empty MicroSD folder would occlude populated internal app/APK/lib/private/data dirs.
-            if (game.mountPoints.isNotEmpty() && activeMountPoints.isEmpty()) {
-                throw OcclusionHazardException(
-                    packageName = game.packageName,
-                    internalBytes = 0L,
-                    sdBytes = 0L,
-                    message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                )
-            }
-            for (mp in activeMountPoints) {
-                val isVirtual = mp.isEffectivelyVirtualContainer()
-                val effectiveSrc = if (isVirtual) {
-                    mp.containerImgPath?.ifBlank { null } ?: mp.sourcePath
-                } else {
-                    mp.sourcePath
-                }
-                val isLibPoint = mp.category == MountPointCategory.APP_PACKAGE && (mp.targetPath.contains("/lib") || mp.id.startsWith("lib_"))
-                val liveTarget = if (mp.category == MountPointCategory.APP_PACKAGE) {
-                    val pmOut = RootShell.execForOutput("pm path \"${game.packageName}\" 2>/dev/null | head -n 1").trim()
-                    val apkDir = if (pmOut.startsWith("package:")) java.io.File(pmOut.removePrefix("package:")).parent.orEmpty() else ""
-                    if (apkDir.isNotBlank()) {
-                        if (isLibPoint) {
-                            when {
-                                mp.targetPath.endsWith("/arm64") -> "$apkDir/lib/arm64"
-                                mp.targetPath.endsWith("/arm") -> "$apkDir/lib/arm"
-                                else -> "$apkDir/lib"
-                            }
-                        } else apkDir
-                    } else mp.targetPath
-                } else mp.targetPath
-
-                val srcExists = RootShell.exists(effectiveSrc)
-                val targetExists = RootShell.exists(liveTarget)
-                val relCheck = if (mp.isExternalStorageCategory()) extractRelativePath(liveTarget) else ""
-                val targetUid = resolveUserId(liveTarget)
-                val targetMounted = RootShell.isMountpoint(liveTarget) ||
-                    (relCheck.isNotBlank() && RootShell.isMountpoint("/storage/emulated/$targetUid/$relCheck"))
-                val targetSizeKb = if (targetExists && !targetMounted) {
-                    RootShell.exec("du -sk \"$liveTarget\" 2>/dev/null").output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
-                } else 0L
-
-                if (!srcExists) {
-                    if (!autoCreateSource || isVirtual ||
-                        mp.category == MountPointCategory.APP_PACKAGE ||
-                        mp.category == MountPointCategory.PRIVATE_INTERNAL ||
-                        mp.category == MountPointCategory.CACHE_SHADERS
-                    ) {
-                        if (targetSizeKb > 64L) {
-                            throw OcclusionHazardException(
-                                packageName = game.packageName,
-                                internalBytes = targetSizeKb * 1024L,
-                                sdBytes = 0L,
-                                message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                            )
-                        } else {
-                            throw IllegalStateException("External source missing for ${mp.category.name}: $effectiveSrc")
-                        }
-                    }
-                    continue
-                }
-
-                if (isVirtual) {
-                    val imgSize = RootShell.execForOutput("stat -c %s \"$effectiveSrc\" 2>/dev/null").trim().toLongOrNull() ?: 0L
-                    if (targetSizeKb > 512L && imgSize < 1024L * 1024L) {
-                        throw OcclusionHazardException(
-                            packageName = game.packageName,
-                            internalBytes = targetSizeKb * 1024L,
-                            sdBytes = imgSize,
-                            message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                        )
-                    }
-                    continue
-                }
-
-                if (mp.category == MountPointCategory.APP_PACKAGE) {
-                    if (!targetMounted) {
-                        if (isLibPoint) {
-                            val hasSo = RootShell.execForOutput("find \"$effectiveSrc\" -name '*.so' 2>/dev/null | head -n 1").trim().isNotEmpty()
-                            if (targetSizeKb > 64L && !hasSo) {
-                                throw OcclusionHazardException(
-                                    packageName = game.packageName,
-                                    internalBytes = targetSizeKb * 1024L,
-                                    sdBytes = 0L,
-                                    message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                                )
-                            }
-                        } else if (!RootShell.exists("$effectiveSrc/base.apk")) {
-                            throw OcclusionHazardException(
-                                packageName = game.packageName,
-                                internalBytes = targetSizeKb * 1024L,
-                                sdBytes = 0L,
-                                message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                            )
-                        }
-                    }
-                } else if (mp.category == MountPointCategory.PRIVATE_INTERNAL ||
-                    mp.category == MountPointCategory.CACHE_SHADERS ||
-                    mp.category == MountPointCategory.MEDIA_DOWNLOADS
-                ) {
-                    val srcSizeKb = RootShell.exec("du -sk \"$effectiveSrc\" 2>/dev/null").output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
-                    if (!targetMounted && targetSizeKb > 128L && (srcSizeKb <= 32L || targetSizeKb > srcSizeKb * 2L)) {
-                        throw OcclusionHazardException(
-                            packageName = game.packageName,
-                            internalBytes = targetSizeKb * 1024L,
-                            sdBytes = srcSizeKb * 1024L,
-                            message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                        )
-                    }
-                }
-            }
-
-            // Do not bind-mount an empty/missing MicroSD directory over a populated internal directory.
-            var hasOcclusionRisk = false
-            var occlusionInternalBytes = 0L
-            var occlusionSdBytes = 0L
-            for (mp in activeMountPoints) {
-                if (mp.category == MountPointCategory.EXTERNAL_DATA || mp.category == MountPointCategory.OBB_STORAGE || mp.category == MountPointCategory.GAME_ASSETS || mp.category == MountPointCategory.CUSTOM) {
-                    val srcExists = RootShell.exists(mp.sourcePath)
-                    val targetExists = RootShell.exists(mp.targetPath)
-                    val relCheck = extractRelativePath(mp.targetPath)
-                    val uidCheck = resolveUserId(mp.targetPath)
-                    val targetMounted = RootShell.isMountpoint(mp.targetPath) ||
-                        (relCheck.isNotBlank() && RootShell.isMountpoint("/storage/emulated/$uidCheck/$relCheck"))
-
-                    // Fast Path: Check unmigrated internal target size first.
-                    // If target doesn't exist, is already mounted, or is merely a skeleton (<= 512KB),
-                    // occlusion hazard is impossible, avoiding heavy du scans across tens of thousands of files on MicroSD.
-                    val targetSizeKb = if (targetExists && !targetMounted) {
-                        val duRes = RootShell.exec("du -sk \"${mp.targetPath}\" 2>/dev/null")
-                        duRes.output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
-                    } else 0L
-
-                    if (targetSizeKb <= 512L) {
-                        if (!srcExists && !autoCreateSource) {
-                            hasOcclusionRisk = true
-                            break
-                        }
-                        continue
-                    }
-
-                    // Fast bounded probe on SD source (<10ms even on 50GB+ games):
-                    // Prevents slow `du -sk` timeouts during boot I/O from falsely reporting 0KB on populated SD dirs.
-                    val srcHasSubstantiveFiles = if (srcExists) {
-                        val fastProbe = RootShell.exec(
-                            "if [ -n \"\$(find \"${mp.sourcePath}\" -maxdepth 4 -type f -size +128k 2>/dev/null | head -n 1)\" ]; then echo 1; " +
-                                "elif [ \"\$(find \"${mp.sourcePath}\" -maxdepth 4 -type f -size +0c ! -name '.nomedia' ! -name '.mountx_canary' ! -name '.mountx_perms_ok' ! -name '*.lck' 2>/dev/null | head -n 6 | wc -l)\" -ge 6 ]; then echo 1; " +
-                                "else echo 0; fi"
-                        )
-                        fastProbe.output.trim() == "1"
-                    } else false
-
-                    if (srcHasSubstantiveFiles) {
-                        // SD source is proven populated with substantive files; skip slow full-tree du scan
-                        continue
-                    }
-
-                    // Only when SD source did not pass the fast substantive check, measure exact size:
-                    val srcDuRes = if (srcExists) {
-                        RootShell.exec("du -sk \"${mp.sourcePath}\" 2>/dev/null", timeoutMillis = 30_000L)
-                    } else null
-                    if (srcDuRes != null && srcDuRes.code == 124) {
-                        // `du` timed out scanning a huge directory tree -> definitely not empty
-                        AppLogger.warn("MountManager", "Occlusion guard du timed out on ${mp.sourcePath}; assuming populated directory.")
-                        continue
-                    }
-                    val srcSizeKb = srcDuRes?.output?.trim()?.split(Regex("\\s+"))?.getOrNull(0)?.toLongOrNull() ?: 0L
-
-                    val isSourceMissingOrEmpty = !srcExists || srcSizeKb <= 128L
-                    val isTargetSubstantiallyLarger = targetSizeKb > 512L && (targetSizeKb > srcSizeKb * 2L)
-                    if (isSourceMissingOrEmpty || isTargetSubstantiallyLarger) {
-                        hasOcclusionRisk = true
-                        occlusionInternalBytes = targetSizeKb * 1024L
-                        occlusionSdBytes = srcSizeKb * 1024L
-                        AppLogger.warn("MountManager", "Occlusion hazard for ${mp.id}: source has only ${srcSizeKb}KB (exists=$srcExists) while internal target has ${targetSizeKb}KB")
-                        break
-                    }
-                }
-            }
-
-            if (hasOcclusionRisk) {
-                throw OcclusionHazardException(
-                    packageName = game.packageName,
-                    internalBytes = occlusionInternalBytes,
-                    sdBytes = occlusionSdBytes,
-                    message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
-                )
-            }
-
-            for (mp in activeMountPoints) {
-                val activeDev = getActiveMountSourceDevice(mp.targetPath)
-                if (activeDev != null) {
-                    val dfOut = RootShell.execForOutput("df \"${mp.sourcePath}\" 2>/dev/null").trim()
-                    val requestedDev = dfOut.lines().getOrNull(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull() ?: ""
-                    val activeUuid = getBlockDeviceUuid(activeDev)
-                    val requestedUuid = if (requestedDev.isNotBlank()) getBlockDeviceUuid(requestedDev) else null
-
-                    if (requestedDev.isNotBlank() && activeDev != requestedDev && activeUuid != null && requestedUuid != null && activeUuid != requestedUuid) {
-                        AppLogger.warn("MountManager", "SWITCHING DISK MOUNT: ${game.packageName} target ${mp.targetPath} is mounted from $activeDev ($activeUuid), switching to $requestedDev ($requestedUuid). Unmounting previous device mount cleanly...")
-                        val pathsToClean = mutableListOf(mp.targetPath)
-                        if (mp.isExternalStorageCategory()) {
-                            val relPath = extractRelativePath(mp.targetPath)
-                            if (relPath.isNotBlank()) {
-                                val targetUserId = resolveUserId(mp.targetPath)
-                                val userNamespaces = getTargetNamespaces(targetUserId)
-                                for (ns in userNamespaces) {
-                                    pathsToClean.add("$ns/$relPath")
-                                }
-                            }
-                        }
-                        unmountSafeAcrossNamespaces(pathsToClean)
-                    }
-                }
-            }
+            validateMountPreconditions(game, activeMountPoints, autoCreateSource)
 
             val namespaces = getTargetNamespaces(0)
 
@@ -1283,128 +1070,7 @@ __MX_ZC__
                             res
                         }
                         MountPointCategory.CACHE_SHADERS -> {
-                            if (mp.targetPath.startsWith("/data/user/") || mp.targetPath.startsWith("/data/data/")) {
-                                val pkgUserPrefix = "/data/user/$targetUserId/${game.packageName}/"
-                                val pkgDataPrefix = "/data/data/${game.packageName}/"
-                                val cacheRelSuffix = mp.targetPath.trimEnd('/')
-                                    .removePrefix(pkgUserPrefix)
-                                    .removePrefix(pkgDataPrefix)
-                                    .trimStart('/')
-                                    .ifBlank { "cache" }
-                                val primaryCacheTarget = "/data/user/$targetUserId/${game.packageName}/$cacheRelSuffix"
-                                val secondaryCacheTargets = listOfNotNull(
-                                    if (targetUserId == 0) "/data/data/${game.packageName}/$cacheRelSuffix" else null,
-                                    "/data_mirror/data_ce/null/$targetUserId/${game.packageName}/$cacheRelSuffix"
-                                )
-                                val allCachePeers = (listOf(mp.targetPath.trimEnd('/'), primaryCacheTarget) + secondaryCacheTargets).distinct()
-
-                                val parentContext = RootShell.execForOutput("stat -c %C \"/data/user/$targetUserId/${game.packageName}\" 2>/dev/null").trim()
-                                val cacheContext = if (parentContext.isNotBlank() && parentContext.contains("app_data_file")) {
-                                    parentContext
-                                } else {
-                                    "u:object_r:app_data_file:s0"
-                                }
-
-                                val candImg = mp.containerImgPath?.ifBlank { null }
-                                    ?: mp.resolveContainerImgPath(sdBase, game.packageName)
-                                val candNative = mp.resolveNativeFolderPath(sdBase, game.packageName)
-                                val isContainer = if (RootShell.exists(candImg) && !RootShell.exists(candNative)) {
-                                    true
-                                } else if (RootShell.exists(candNative)) {
-                                    false
-                                } else {
-                                    mp.isEffectivelyVirtualContainer() || mp.sourcePath.endsWith(".img", ignoreCase = true)
-                                }
-
-                                if (isContainer) {
-                                    ensureSparseContainerCapacity(candImg, sdBase, isFat32 = false)
-                                    val loopDev = attachLoopDevice(candImg)
-                                    if (loopDev.isNotEmpty()) {
-                                        RootShell.exec("mkdir -p \"$primaryCacheTarget\" 2>/dev/null")
-                                        val alreadyReady = ensurePrivatePeerMountsReady(
-                                            peerTargets = allCachePeers,
-                                            expectedSource = candImg,
-                                            expectedDevice = loopDev,
-                                            isContainer = true
-                                        )
-                                        val mountedOk = if (alreadyReady) {
-                                            true
-                                        } else {
-                                            val res = RootShell.exec("mount -t ext4 -o rw,nosuid,nodev,noatime,discard \"$loopDev\" \"$primaryCacheTarget\" 2>/dev/null || mount -t ext4 \"$loopDev\" \"$primaryCacheTarget\" 2>/dev/null")
-                                            res.isSuccess || RootShell.isMountpoint(primaryCacheTarget)
-                                        }
-                                        if (mountedOk) {
-                                            if (!alreadyReady) {
-                                                RootShell.exec(RootShell.makeRprivateCmd(primaryCacheTarget))
-                                                RootShell.exec("chown -R $uid:$gid \"$primaryCacheTarget\" 2>/dev/null")
-                                                RootShell.exec("chmod 700 \"$primaryCacheTarget\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$primaryCacheTarget\" 2>/dev/null")
-                                                RootShell.exec("chcon -R \"$cacheContext\" \"$primaryCacheTarget\" 2>/dev/null")
-                                            }
-                                            bindSecondaryPrivatePeersAtomic(
-                                                primaryTarget = primaryCacheTarget,
-                                                secondaryTargets = secondaryCacheTargets,
-                                                bindSource = primaryCacheTarget,
-                                                seContext = cacheContext,
-                                                recursiveChcon = !alreadyReady
-                                            )
-                                            syncContainerTargetsToZygotes(
-                                                loopDev = loopDev,
-                                                primaryTarget = primaryCacheTarget,
-                                                secondaryTargets = secondaryCacheTargets,
-                                                preserveExec = false
-                                            )
-                                            true
-                                        } else {
-                                            detachLoopDevice(candImg)
-                                            false
-                                        }
-                                    } else false
-                                } else {
-                                    val finalSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
-                                    RootShell.exec("mkdir -p \"$finalSrc\" \"$primaryCacheTarget\" 2>/dev/null")
-                                    val fsType = RootShell.execForOutput("stat -f -c %T \"$finalSrc\" 2>/dev/null").trim().lowercase()
-                                    val isNonPosix = fsType in listOf("exfat", "vfat", "msdos", "ntfs") || finalSrc.startsWith("/mnt/media_rw")
-                                    val alreadyReady = ensurePrivatePeerMountsReady(
-                                        peerTargets = allCachePeers,
-                                        expectedSource = finalSrc,
-                                        isNonPosix = isNonPosix
-                                    )
-                                    val mountedOk = if (alreadyReady) {
-                                        true
-                                    } else {
-                                        if (!isNonPosix) {
-                                            RootShell.exec("chown -R $uid:$gid \"$finalSrc\" 2>/dev/null")
-                                            RootShell.exec("chmod 700 \"$finalSrc\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$finalSrc\" 2>/dev/null")
-                                            RootShell.exec("chcon -R \"$cacheContext\" \"$finalSrc\" 2>/dev/null")
-                                        }
-                                        val res = RootShell.exec("mount -o bind \"$finalSrc\" \"$primaryCacheTarget\"")
-                                        res.isSuccess || RootShell.isMountpoint(primaryCacheTarget)
-                                    }
-                                    if (mountedOk) {
-                                        if (!alreadyReady) {
-                                            RootShell.exec(RootShell.makeRprivateCmd(primaryCacheTarget))
-                                            RootShell.exec("chown -R $uid:$gid \"$primaryCacheTarget\" 2>/dev/null")
-                                            RootShell.exec("chmod 700 \"$primaryCacheTarget\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$primaryCacheTarget\" 2>/dev/null")
-                                            RootShell.exec("chcon -R \"$cacheContext\" \"$primaryCacheTarget\" 2>/dev/null")
-                                        }
-                                        val zPairs = bindSecondaryPrivatePeersAtomic(
-                                            primaryTarget = primaryCacheTarget,
-                                            secondaryTargets = secondaryCacheTargets,
-                                            bindSource = finalSrc,
-                                            seContext = cacheContext,
-                                            recursiveChcon = !alreadyReady
-                                        )
-                                        val zygoteCachePairs = zPairs.filter { it.second.startsWith("/data_mirror/") }
-                                            .let { if (it.isNotEmpty() && RootShell.exists(it.first().second)) it else zPairs }
-                                        syncBindTargetsToZygotes(zygoteCachePairs, isNonPosix = isNonPosix)
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            } else {
-                                mountDirectoryTarget(mp, uid, gid, mpNamespaces, isMedia = false, autoCreateSource = autoCreateSource)
-                            }
+                            mountCacheShadersTarget(game, mp, sdBase, uid, gid, targetUserId, mpNamespaces, autoCreateSource)
                         }
                         MountPointCategory.CUSTOM -> {
                             val res = mountDirectoryTarget(mp, uid, gid, mpNamespaces, isMedia = false, autoCreateSource = autoCreateSource)
@@ -1418,146 +1084,7 @@ __MX_ZC__
                             mountPrivateInternalData(game.packageName, mp, sdBase, uid, gid, hasSeparateCache)
                         }
                         MountPointCategory.APP_PACKAGE -> {
-                            // Dynamic verification: resolve active APK directory via pm path in case update relocated the hash directory
-                            val currentApkPathRes = RootShell.exec("pm path \"${game.packageName}\" 2>/dev/null | head -n 1")
-                            val currentApkDir = if (currentApkPathRes.isSuccess && currentApkPathRes.output.contains("package:")) {
-                                val fullPath = currentApkPathRes.output.substringAfter("package:").trim()
-                                java.io.File(fullPath).parent ?: ""
-                            } else ""
-                            val isLib = mp.isLibTarget()
-
-                            val candImg = mp.containerImgPath?.ifBlank { null }
-                                ?: mp.resolveContainerImgPath(sdBase, game.packageName)
-                            val candNative = mp.resolveNativeFolderPath(sdBase, game.packageName)
-                            val resolvedAbi = detectPreferredAbi(
-                                apkDir = currentApkDir,
-                                sdLibRoot = candNative,
-                                hintPath = mp.targetPath
-                            )
-                            val archSubdir = "lib/$resolvedAbi"
-                            val isContainer = if (RootShell.exists(candImg) && !RootShell.exists(candNative)) {
-                                true
-                            } else if (RootShell.exists(candNative)) {
-                                false
-                            } else {
-                                mp.isEffectivelyVirtualContainer() || mp.sourcePath.endsWith(".img", ignoreCase = true)
-                            }
-
-                            val (finalSource, finalTarget) = if (isLib) {
-                                val hasAbiSource = RootShell.exists("${candNative}/$resolvedAbi") || RootShell.exists("${mp.sourcePath}/$resolvedAbi")
-                                val baseSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
-                                val src = if (hasAbiSource) "$baseSrc/$resolvedAbi" else baseSrc
-                                val tgt = if (currentApkDir.isNotBlank()) "$currentApkDir/$archSubdir" else mp.targetPath
-                                src to tgt
-                            } else {
-                                val baseSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
-                                val tgt = if (currentApkDir.isNotBlank()) currentApkDir else mp.targetPath
-                                baseSrc to tgt
-                            }
-
-                            val hasSeparateLibMount = activeMountPoints.any {
-                                it.isLibTarget()
-                            }
-                            val libHoldDir = "/dev/mountx_lib_hold_${game.packageName}"
-                            var heldInternalLib = false
-                            if (!isLib && !hasSeparateLibMount && !RootShell.isMountpoint(finalTarget)) {
-                                val internalLibHasFiles = RootShell.execForOutput("find \"$finalTarget/lib\" -type f 2>/dev/null | head -n 1").trim().isNotBlank()
-                                val sdLibHasFiles = if (isContainer) false else RootShell.execForOutput("find \"$finalSource/lib\" -type f 2>/dev/null | head -n 1").trim().isNotBlank()
-                                if (internalLibHasFiles && !sdLibHasFiles) {
-                                    RootShell.exec("mkdir -p \"$libHoldDir\" 2>/dev/null && mount -o bind \"$finalTarget/lib\" \"$libHoldDir\" 2>/dev/null")
-                                    heldInternalLib = RootShell.isMountpoint(libHoldDir)
-                                }
-                            }
-
-                            var appMountAlreadyReady = false
-                            val res = if (isContainer) {
-                                ensureSparseContainerCapacity(candImg, sdBase, isFat32 = false)
-                                val loopDev = attachLoopDevice(candImg)
-                                if (loopDev.isNotEmpty()) {
-                                    RootShell.exec("mkdir -p \"$finalTarget\" 2>/dev/null")
-                                    appMountAlreadyReady = ensureMountSlotReady(
-                                        target = finalTarget,
-                                        expectedSource = candImg,
-                                        expectedDevice = loopDev,
-                                        isContainer = true
-                                    )
-                                    if (appMountAlreadyReady) {
-                                        true
-                                    } else {
-                                        val mRes = RootShell.exec("mount -t ext4 -o rw,noatime,discard \"$loopDev\" \"$finalTarget\" 2>/dev/null || mount -t ext4 \"$loopDev\" \"$finalTarget\" 2>/dev/null")
-                                        if (mRes.isSuccess || RootShell.isMountpoint(finalTarget)) {
-                                            RootShell.exec("mount -o remount,bind,exec \"$finalTarget\" 2>/dev/null || mount -o remount,exec \"$finalTarget\" 2>/dev/null")
-                                            true
-                                        } else {
-                                            detachLoopDevice(candImg)
-                                            false
-                                        }
-                                    }
-                                } else false
-                            } else {
-                                RootShell.exec("mkdir -p \"$finalSource\" 2>/dev/null")
-                                RootShell.exec("mkdir -p \"$finalTarget\" 2>/dev/null")
-                                appMountAlreadyReady = ensureMountSlotReady(
-                                    target = finalTarget,
-                                    expectedSource = finalSource,
-                                    isNonPosix = false
-                                )
-                                if (appMountAlreadyReady) {
-                                    true
-                                } else {
-                                    val mRes = RootShell.exec("mount -o bind \"$finalSource\" \"$finalTarget\"")
-                                    mRes.isSuccess || RootShell.isMountpoint(finalTarget)
-                                }
-                            }
-
-                            if (res || RootShell.isMountpoint(finalTarget)) {
-                                if (!appMountAlreadyReady) {
-                                    RootShell.exec("mount -o remount,bind,exec \"$finalTarget\" 2>/dev/null || mount -o remount,exec \"$finalTarget\" 2>/dev/null")
-                                    RootShell.exec(RootShell.makeRprivateCmd(finalTarget))
-                                    RootShell.exec("touch \"$finalSource/.mountx_canary\" 2>/dev/null")
-                                    RootShell.exec("chown -R 1000:1000 \"$finalTarget\" 2>/dev/null")
-                                    RootShell.exec("chmod -R 755 \"$finalTarget\" 2>/dev/null")
-                                    RootShell.exec("[ -f \"$finalTarget/.mountx_canary\" ] && chmod 644 \"$finalTarget/.mountx_canary\" 2>/dev/null")
-                                    RootShell.exec("chcon -R u:object_r:apk_data_file:s0 \"$finalTarget\" 2>/dev/null")
-                                }
-                                val appZygoteBindPairs = mutableListOf<Pair<String, String>>()
-                                if (!isContainer) {
-                                    appZygoteBindPairs.add(finalSource to finalTarget)
-                                }
-                                if (heldInternalLib) {
-                                    RootShell.exec("mkdir -p \"$finalTarget/lib\" 2>/dev/null && mount -o bind \"$libHoldDir\" \"$finalTarget/lib\" 2>/dev/null && ${RootShell.makeRprivateCmd("$finalTarget/lib")}")
-                                    RootShell.exec("umount -l \"$libHoldDir\" 2>/dev/null && rmdir \"$libHoldDir\" 2>/dev/null")
-                                } else if (!isLib && !hasSeparateLibMount) {
-                                    val sdSeparateLib = "$sdBase/MountX/lib/${game.packageName}"
-                                    val libAbi = detectPreferredAbi(apkDir = finalTarget, sdLibRoot = sdSeparateLib)
-                                    val resolvedSdLib = if (RootShell.exists("$sdSeparateLib/$libAbi")) "$sdSeparateLib/$libAbi" else sdSeparateLib
-                                    if (RootShell.exists(resolvedSdLib) &&
-                                        !RootShell.isMountpoint("$finalTarget/lib") &&
-                                        !RootShell.isMountpoint("$finalTarget/lib/$libAbi") &&
-                                        RootShell.execForOutput("find \"$resolvedSdLib\" -name '*.so' 2>/dev/null | head -n 1").trim().isNotBlank()
-                                    ) {
-                                        RootShell.exec("touch \"$resolvedSdLib/.mountx_canary\" 2>/dev/null && mkdir -p \"$finalTarget/lib/$libAbi\" 2>/dev/null && mount -o bind \"$resolvedSdLib\" \"$finalTarget/lib/$libAbi\" 2>/dev/null && mount -o remount,bind,exec \"$finalTarget/lib/$libAbi\" 2>/dev/null && ${RootShell.makeRprivateCmd("$finalTarget/lib/$libAbi")} && chown -R 1000:1000 \"$finalTarget/lib/$libAbi\" 2>/dev/null && chmod -R 755 \"$finalTarget/lib/$libAbi\" 2>/dev/null && [ -f \"$finalTarget/lib/$libAbi/.mountx_canary\" ] && chmod 644 \"$finalTarget/lib/$libAbi/.mountx_canary\" 2>/dev/null")
-                                        appZygoteBindPairs.add(resolvedSdLib to "$finalTarget/lib/$libAbi")
-                                    } else if (RootShell.exists(resolvedSdLib) && RootShell.isMountpoint("$finalTarget/lib/$libAbi")) {
-                                        appZygoteBindPairs.add(resolvedSdLib to "$finalTarget/lib/$libAbi")
-                                    }
-                                }
-                                if (isContainer) {
-                                    val loopDev = attachLoopDevice(candImg)
-                                    if (loopDev.isNotBlank()) {
-                                        syncContainerTargetsToZygotes(loopDev, finalTarget, preserveExec = true)
-                                    }
-                                }
-                                if (appZygoteBindPairs.isNotEmpty()) {
-                                    syncBindTargetsToZygotes(appZygoteBindPairs, isNonPosix = false, preserveExec = true)
-                                }
-                                true
-                            } else {
-                                if (heldInternalLib) {
-                                    RootShell.exec("umount -l \"$libHoldDir\" 2>/dev/null && rmdir \"$libHoldDir\" 2>/dev/null")
-                                }
-                                false
-                            }
+                            mountAppPackageTarget(game, mp, activeMountPoints, sdBase)
                         }
                     }
                     if (mounted) {
@@ -1575,52 +1102,7 @@ __MX_ZC__
                     throw IllegalStateException(msg)
                 }
             } else {
-                // ── LEGACY FALLBACK (Mode PKG or FILES) ──
-                val dataSrcPath = when (game.mode) {
-                    MountMode.FILES -> "$sdBase/Android/data/${game.packageName}/files"
-                    MountMode.PKG -> "$sdBase/Android/data/${game.packageName}"
-                }
-                val dataRelPath = when (game.mode) {
-                    MountMode.FILES -> "Android/data/${game.packageName}/files"
-                    MountMode.PKG -> "Android/data/${game.packageName}"
-                }
-                val obbSrcPath = "$sdBase/Android/obb/${game.packageName}"
-                val obbRelPath = "Android/obb/${game.packageName}"
-
-                val hasData = RootShell.exists(dataSrcPath)
-                val hasObb = RootShell.exists(obbSrcPath)
-
-                if (!hasData && !hasObb) {
-                    error(getAppContext().getString(R.string.error_game_data_not_found, game.packageName))
-                }
-
-                if (game.mode == MountMode.FILES) {
-                    RootShell.exec("chmod 771 \"/data/user/0/${game.packageName}/databases\" 2>/dev/null")
-                }
-
-                if (hasData) {
-                    bindDirectoryToNamespaces(
-                        sourcePath = dataSrcPath,
-                        targetPath = "/storage/emulated/$appUserId/$dataRelPath",
-                        uid = uid,
-                        gid = gid,
-                        namespaces = namespaces,
-                        autoCreateSource = false,
-                        fallbackChmod = "775"
-                    )
-                }
-
-                if (hasObb) {
-                    bindDirectoryToNamespaces(
-                        sourcePath = obbSrcPath,
-                        targetPath = "/storage/emulated/$appUserId/$obbRelPath",
-                        uid = uid,
-                        gid = gid,
-                        namespaces = namespaces,
-                        autoCreateSource = false,
-                        fallbackChmod = "775"
-                    )
-                }
+                mountLegacyFallback(game, sdBase, appUserId, uid, gid, namespaces)
             }
 
             // Step 3: Memverifikasi Kaitan & SELinux
@@ -1669,6 +1151,565 @@ __MX_ZC__
                 )
             )
         }
+        }
+    }
+
+    private suspend fun validateMountPreconditions(
+        game: GameEntry,
+        activeMountPoints: List<MountPointConfig>,
+        autoCreateSource: Boolean
+    ) {
+        // Never bind-mount when zero external categories are enabled, when a required source is missing,
+        // or when an empty MicroSD folder would occlude populated internal app/APK/lib/private/data dirs.
+        if (game.mountPoints.isNotEmpty() && activeMountPoints.isEmpty()) {
+            throw OcclusionHazardException(
+                packageName = game.packageName,
+                internalBytes = 0L,
+                sdBytes = 0L,
+                message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+            )
+        }
+        for (mp in activeMountPoints) {
+            val isVirtual = mp.isEffectivelyVirtualContainer()
+            val effectiveSrc = if (isVirtual) {
+                mp.containerImgPath?.ifBlank { null } ?: mp.sourcePath
+            } else {
+                mp.sourcePath
+            }
+            val isLibPoint = mp.category == MountPointCategory.APP_PACKAGE && (mp.targetPath.contains("/lib") || mp.id.startsWith("lib_"))
+            val liveTarget = if (mp.category == MountPointCategory.APP_PACKAGE) {
+                val pmOut = RootShell.execForOutput("pm path \"${game.packageName}\" 2>/dev/null | head -n 1").trim()
+                val apkDir = if (pmOut.startsWith("package:")) java.io.File(pmOut.removePrefix("package:")).parent.orEmpty() else ""
+                if (apkDir.isNotBlank()) {
+                    if (isLibPoint) {
+                        when {
+                            mp.targetPath.endsWith("/arm64") -> "$apkDir/lib/arm64"
+                            mp.targetPath.endsWith("/arm") -> "$apkDir/lib/arm"
+                            else -> "$apkDir/lib"
+                        }
+                    } else apkDir
+                } else mp.targetPath
+            } else mp.targetPath
+
+            val srcExists = RootShell.exists(effectiveSrc)
+            val targetExists = RootShell.exists(liveTarget)
+            val relCheck = if (mp.isExternalStorageCategory()) extractRelativePath(liveTarget) else ""
+            val targetUid = resolveUserId(liveTarget)
+            val targetMounted = RootShell.isMountpoint(liveTarget) ||
+                (relCheck.isNotBlank() && RootShell.isMountpoint("/storage/emulated/$targetUid/$relCheck"))
+            val targetSizeKb = if (targetExists && !targetMounted) {
+                RootShell.exec("du -sk \"$liveTarget\" 2>/dev/null").output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
+            } else 0L
+
+            if (!srcExists) {
+                if (!autoCreateSource || isVirtual ||
+                    mp.category == MountPointCategory.APP_PACKAGE ||
+                    mp.category == MountPointCategory.PRIVATE_INTERNAL ||
+                    mp.category == MountPointCategory.CACHE_SHADERS
+                ) {
+                    if (targetSizeKb > 64L) {
+                        throw OcclusionHazardException(
+                            packageName = game.packageName,
+                            internalBytes = targetSizeKb * 1024L,
+                            sdBytes = 0L,
+                            message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+                        )
+                    } else {
+                        throw IllegalStateException("External source missing for ${mp.category.name}: $effectiveSrc")
+                    }
+                }
+                continue
+            }
+
+            if (isVirtual) {
+                val imgSize = RootShell.execForOutput("stat -c %s \"$effectiveSrc\" 2>/dev/null").trim().toLongOrNull() ?: 0L
+                if (targetSizeKb > 512L && imgSize < 1024L * 1024L) {
+                    throw OcclusionHazardException(
+                        packageName = game.packageName,
+                        internalBytes = targetSizeKb * 1024L,
+                        sdBytes = imgSize,
+                        message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+                    )
+                }
+                continue
+            }
+
+            if (mp.category == MountPointCategory.APP_PACKAGE) {
+                if (!targetMounted) {
+                    if (isLibPoint) {
+                        val hasSo = RootShell.execForOutput("find \"$effectiveSrc\" -name '*.so' 2>/dev/null | head -n 1").trim().isNotEmpty()
+                        if (targetSizeKb > 64L && !hasSo) {
+                            throw OcclusionHazardException(
+                                packageName = game.packageName,
+                                internalBytes = targetSizeKb * 1024L,
+                                sdBytes = 0L,
+                                message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+                            )
+                        }
+                    } else if (!RootShell.exists("$effectiveSrc/base.apk")) {
+                        throw OcclusionHazardException(
+                            packageName = game.packageName,
+                            internalBytes = targetSizeKb * 1024L,
+                            sdBytes = 0L,
+                            message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+                        )
+                    }
+                }
+            } else if (mp.category == MountPointCategory.PRIVATE_INTERNAL ||
+                mp.category == MountPointCategory.CACHE_SHADERS ||
+                mp.category == MountPointCategory.MEDIA_DOWNLOADS
+            ) {
+                val srcSizeKb = RootShell.exec("du -sk \"$effectiveSrc\" 2>/dev/null").output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
+                if (!targetMounted && targetSizeKb > 128L && (srcSizeKb <= 32L || targetSizeKb > srcSizeKb * 2L)) {
+                    throw OcclusionHazardException(
+                        packageName = game.packageName,
+                        internalBytes = targetSizeKb * 1024L,
+                        sdBytes = srcSizeKb * 1024L,
+                        message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+                    )
+                }
+            }
+        }
+
+        // Do not bind-mount an empty/missing MicroSD directory over a populated internal directory.
+        var hasOcclusionRisk = false
+        var occlusionInternalBytes = 0L
+        var occlusionSdBytes = 0L
+        for (mp in activeMountPoints) {
+            if (mp.category == MountPointCategory.EXTERNAL_DATA || mp.category == MountPointCategory.OBB_STORAGE || mp.category == MountPointCategory.GAME_ASSETS || mp.category == MountPointCategory.CUSTOM) {
+                val srcExists = RootShell.exists(mp.sourcePath)
+                val targetExists = RootShell.exists(mp.targetPath)
+                val relCheck = extractRelativePath(mp.targetPath)
+                val uidCheck = resolveUserId(mp.targetPath)
+                val targetMounted = RootShell.isMountpoint(mp.targetPath) ||
+                    (relCheck.isNotBlank() && RootShell.isMountpoint("/storage/emulated/$uidCheck/$relCheck"))
+
+                // Fast Path: Check unmigrated internal target size first.
+                // If target doesn't exist, is already mounted, or is merely a skeleton (<= 512KB),
+                // occlusion hazard is impossible, avoiding heavy du scans across tens of thousands of files on MicroSD.
+                val targetSizeKb = if (targetExists && !targetMounted) {
+                    val duRes = RootShell.exec("du -sk \"${mp.targetPath}\" 2>/dev/null")
+                    duRes.output.trim().split(Regex("\\s+")).getOrNull(0)?.toLongOrNull() ?: 0L
+                } else 0L
+
+                if (targetSizeKb <= 512L) {
+                    if (!srcExists && !autoCreateSource) {
+                        hasOcclusionRisk = true
+                        break
+                    }
+                    continue
+                }
+
+                // Fast bounded probe on SD source (<10ms even on 50GB+ games):
+                // Prevents slow `du -sk` timeouts during boot I/O from falsely reporting 0KB on populated SD dirs.
+                val srcHasSubstantiveFiles = if (srcExists) {
+                    val fastProbe = RootShell.exec(
+                        "if [ -n \"\$(find \"${mp.sourcePath}\" -maxdepth 4 -type f -size +128k 2>/dev/null | head -n 1)\" ]; then echo 1; " +
+                            "elif [ \"\$(find \"${mp.sourcePath}\" -maxdepth 4 -type f -size +0c ! -name '.nomedia' ! -name '.mountx_canary' ! -name '.mountx_perms_ok' ! -name '*.lck' 2>/dev/null | head -n 6 | wc -l)\" -ge 6 ]; then echo 1; " +
+                            "else echo 0; fi"
+                    )
+                    fastProbe.output.trim() == "1"
+                } else false
+
+                if (srcHasSubstantiveFiles) {
+                    // SD source is proven populated with substantive files; skip slow full-tree du scan
+                    continue
+                }
+
+                // Only when SD source did not pass the fast substantive check, measure exact size:
+                val srcDuRes = if (srcExists) {
+                    RootShell.exec("du -sk \"${mp.sourcePath}\" 2>/dev/null", timeoutMillis = 30_000L)
+                } else null
+                if (srcDuRes != null && srcDuRes.code == 124) {
+                    // `du` timed out scanning a huge directory tree -> definitely not empty
+                    AppLogger.warn("MountManager", "Occlusion guard du timed out on ${mp.sourcePath}; assuming populated directory.")
+                    continue
+                }
+                val srcSizeKb = srcDuRes?.output?.trim()?.split(Regex("\\s+"))?.getOrNull(0)?.toLongOrNull() ?: 0L
+
+                val isSourceMissingOrEmpty = !srcExists || srcSizeKb <= 128L
+                val isTargetSubstantiallyLarger = targetSizeKb > 512L && (targetSizeKb > srcSizeKb * 2L)
+                if (isSourceMissingOrEmpty || isTargetSubstantiallyLarger) {
+                    hasOcclusionRisk = true
+                    occlusionInternalBytes = targetSizeKb * 1024L
+                    occlusionSdBytes = srcSizeKb * 1024L
+                    AppLogger.warn("MountManager", "Occlusion hazard for ${mp.id}: source has only ${srcSizeKb}KB (exists=$srcExists) while internal target has ${targetSizeKb}KB")
+                    break
+                }
+            }
+        }
+
+        if (hasOcclusionRisk) {
+            throw OcclusionHazardException(
+                packageName = game.packageName,
+                internalBytes = occlusionInternalBytes,
+                sdBytes = occlusionSdBytes,
+                message = getAppContext().getString(R.string.mount_occlusion_hazard_msg)
+            )
+        }
+
+        for (mp in activeMountPoints) {
+            val activeDev = getActiveMountSourceDevice(mp.targetPath)
+            if (activeDev != null) {
+                val dfOut = RootShell.execForOutput("df \"${mp.sourcePath}\" 2>/dev/null").trim()
+                val requestedDev = dfOut.lines().getOrNull(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull() ?: ""
+                val activeUuid = getBlockDeviceUuid(activeDev)
+                val requestedUuid = if (requestedDev.isNotBlank()) getBlockDeviceUuid(requestedDev) else null
+
+                if (requestedDev.isNotBlank() && activeDev != requestedDev && activeUuid != null && requestedUuid != null && activeUuid != requestedUuid) {
+                    AppLogger.warn("MountManager", "SWITCHING DISK MOUNT: ${game.packageName} target ${mp.targetPath} is mounted from $activeDev ($activeUuid), switching to $requestedDev ($requestedUuid). Unmounting previous device mount cleanly...")
+                    val pathsToClean = mutableListOf(mp.targetPath)
+                    if (mp.isExternalStorageCategory()) {
+                        val relPath = extractRelativePath(mp.targetPath)
+                        if (relPath.isNotBlank()) {
+                            val targetUserId = resolveUserId(mp.targetPath)
+                            val userNamespaces = getTargetNamespaces(targetUserId)
+                            for (ns in userNamespaces) {
+                                pathsToClean.add("$ns/$relPath")
+                            }
+                        }
+                    }
+                    unmountSafeAcrossNamespaces(pathsToClean)
+                }
+            }
+        }
+    }
+
+    private suspend fun mountCacheShadersTarget(
+        game: GameEntry,
+        mp: MountPointConfig,
+        sdBase: String,
+        uid: Int,
+        gid: Int,
+        targetUserId: Int,
+        mpNamespaces: List<String>,
+        autoCreateSource: Boolean
+    ): Boolean {
+        if (!(mp.targetPath.startsWith("/data/user/") || mp.targetPath.startsWith("/data/data/"))) {
+            return mountDirectoryTarget(mp, uid, gid, mpNamespaces, isMedia = false, autoCreateSource = autoCreateSource)
+        }
+        val pkgUserPrefix = "/data/user/$targetUserId/${game.packageName}/"
+        val pkgDataPrefix = "/data/data/${game.packageName}/"
+        val cacheRelSuffix = mp.targetPath.trimEnd('/')
+            .removePrefix(pkgUserPrefix)
+            .removePrefix(pkgDataPrefix)
+            .trimStart('/')
+            .ifBlank { "cache" }
+        val primaryCacheTarget = "/data/user/$targetUserId/${game.packageName}/$cacheRelSuffix"
+        val secondaryCacheTargets = listOfNotNull(
+            if (targetUserId == 0) "/data/data/${game.packageName}/$cacheRelSuffix" else null,
+            "/data_mirror/data_ce/null/$targetUserId/${game.packageName}/$cacheRelSuffix"
+        )
+        val allCachePeers = (listOf(mp.targetPath.trimEnd('/'), primaryCacheTarget) + secondaryCacheTargets).distinct()
+
+        val parentContext = RootShell.execForOutput("stat -c %C \"/data/user/$targetUserId/${game.packageName}\" 2>/dev/null").trim()
+        val cacheContext = if (parentContext.isNotBlank() && parentContext.contains("app_data_file")) {
+            parentContext
+        } else {
+            "u:object_r:app_data_file:s0"
+        }
+
+        val candImg = mp.containerImgPath?.ifBlank { null }
+            ?: mp.resolveContainerImgPath(sdBase, game.packageName)
+        val candNative = mp.resolveNativeFolderPath(sdBase, game.packageName)
+        val isContainer = if (RootShell.exists(candImg) && !RootShell.exists(candNative)) {
+            true
+        } else if (RootShell.exists(candNative)) {
+            false
+        } else {
+            mp.isEffectivelyVirtualContainer() || mp.sourcePath.endsWith(".img", ignoreCase = true)
+        }
+
+        if (isContainer) {
+            ensureSparseContainerCapacity(candImg, sdBase, isFat32 = false)
+            val loopDev = attachLoopDevice(candImg)
+            if (loopDev.isNotEmpty()) {
+                RootShell.exec("mkdir -p \"$primaryCacheTarget\" 2>/dev/null")
+                val alreadyReady = ensurePrivatePeerMountsReady(
+                    peerTargets = allCachePeers,
+                    expectedSource = candImg,
+                    expectedDevice = loopDev,
+                    isContainer = true
+                )
+                val mountedOk = if (alreadyReady) {
+                    true
+                } else {
+                    val res = RootShell.exec("mount -t ext4 -o rw,nosuid,nodev,noatime,discard \"$loopDev\" \"$primaryCacheTarget\" 2>/dev/null || mount -t ext4 \"$loopDev\" \"$primaryCacheTarget\" 2>/dev/null")
+                    res.isSuccess || RootShell.isMountpoint(primaryCacheTarget)
+                }
+                if (mountedOk) {
+                    if (!alreadyReady) {
+                        RootShell.exec(RootShell.makeRprivateCmd(primaryCacheTarget))
+                        RootShell.exec("chown -R $uid:$gid \"$primaryCacheTarget\" 2>/dev/null")
+                        RootShell.exec("chmod 700 \"$primaryCacheTarget\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$primaryCacheTarget\" 2>/dev/null")
+                        RootShell.exec("chcon -R \"$cacheContext\" \"$primaryCacheTarget\" 2>/dev/null")
+                    }
+                    bindSecondaryPrivatePeersAtomic(
+                        primaryTarget = primaryCacheTarget,
+                        secondaryTargets = secondaryCacheTargets,
+                        bindSource = primaryCacheTarget,
+                        seContext = cacheContext,
+                        recursiveChcon = !alreadyReady
+                    )
+                    syncContainerTargetsToZygotes(
+                        loopDev = loopDev,
+                        primaryTarget = primaryCacheTarget,
+                        secondaryTargets = secondaryCacheTargets,
+                        preserveExec = false
+                    )
+                    return true
+                } else {
+                    detachLoopDevice(candImg)
+                    return false
+                }
+            }
+            return false
+        }
+
+        val finalSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
+        RootShell.exec("mkdir -p \"$finalSrc\" \"$primaryCacheTarget\" 2>/dev/null")
+        val fsType = RootShell.execForOutput("stat -f -c %T \"$finalSrc\" 2>/dev/null").trim().lowercase()
+        val isNonPosix = fsType in listOf("exfat", "vfat", "msdos", "ntfs") || finalSrc.startsWith("/mnt/media_rw")
+        val alreadyReady = ensurePrivatePeerMountsReady(
+            peerTargets = allCachePeers,
+            expectedSource = finalSrc,
+            isNonPosix = isNonPosix
+        )
+        val mountedOk = if (alreadyReady) {
+            true
+        } else {
+            if (!isNonPosix) {
+                RootShell.exec("chown -R $uid:$gid \"$finalSrc\" 2>/dev/null")
+                RootShell.exec("chmod 700 \"$finalSrc\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$finalSrc\" 2>/dev/null")
+                RootShell.exec("chcon -R \"$cacheContext\" \"$finalSrc\" 2>/dev/null")
+            }
+            val res = RootShell.exec("mount -o bind \"$finalSrc\" \"$primaryCacheTarget\"")
+            res.isSuccess || RootShell.isMountpoint(primaryCacheTarget)
+        }
+        return if (mountedOk) {
+            if (!alreadyReady) {
+                RootShell.exec(RootShell.makeRprivateCmd(primaryCacheTarget))
+                RootShell.exec("chown -R $uid:$gid \"$primaryCacheTarget\" 2>/dev/null")
+                RootShell.exec("chmod 700 \"$primaryCacheTarget\" 2>/dev/null && chmod -R u+rwX,go-rwx \"$primaryCacheTarget\" 2>/dev/null")
+                RootShell.exec("chcon -R \"$cacheContext\" \"$primaryCacheTarget\" 2>/dev/null")
+            }
+            val zPairs = bindSecondaryPrivatePeersAtomic(
+                primaryTarget = primaryCacheTarget,
+                secondaryTargets = secondaryCacheTargets,
+                bindSource = finalSrc,
+                seContext = cacheContext,
+                recursiveChcon = !alreadyReady
+            )
+            val zygoteCachePairs = zPairs.filter { it.second.startsWith("/data_mirror/") }
+                .let { if (it.isNotEmpty() && RootShell.exists(it.first().second)) it else zPairs }
+            syncBindTargetsToZygotes(zygoteCachePairs, isNonPosix = isNonPosix)
+            true
+        } else {
+            false
+        }
+    }
+
+    private suspend fun mountAppPackageTarget(
+        game: GameEntry,
+        mp: MountPointConfig,
+        activeMountPoints: List<MountPointConfig>,
+        sdBase: String
+    ): Boolean {
+        // Dynamic verification: resolve active APK directory via pm path in case update relocated the hash directory
+        val currentApkPathRes = RootShell.exec("pm path \"${game.packageName}\" 2>/dev/null | head -n 1")
+        val currentApkDir = if (currentApkPathRes.isSuccess && currentApkPathRes.output.contains("package:")) {
+            val fullPath = currentApkPathRes.output.substringAfter("package:").trim()
+            java.io.File(fullPath).parent ?: ""
+        } else ""
+        val isLib = mp.isLibTarget()
+
+        val candImg = mp.containerImgPath?.ifBlank { null }
+            ?: mp.resolveContainerImgPath(sdBase, game.packageName)
+        val candNative = mp.resolveNativeFolderPath(sdBase, game.packageName)
+        val resolvedAbi = detectPreferredAbi(
+            apkDir = currentApkDir,
+            sdLibRoot = candNative,
+            hintPath = mp.targetPath
+        )
+        val archSubdir = "lib/$resolvedAbi"
+        val isContainer = if (RootShell.exists(candImg) && !RootShell.exists(candNative)) {
+            true
+        } else if (RootShell.exists(candNative)) {
+            false
+        } else {
+            mp.isEffectivelyVirtualContainer() || mp.sourcePath.endsWith(".img", ignoreCase = true)
+        }
+
+        val (finalSource, finalTarget) = if (isLib) {
+            val hasAbiSource = RootShell.exists("${candNative}/$resolvedAbi") || RootShell.exists("${mp.sourcePath}/$resolvedAbi")
+            val baseSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
+            val src = if (hasAbiSource) "$baseSrc/$resolvedAbi" else baseSrc
+            val tgt = if (currentApkDir.isNotBlank()) "$currentApkDir/$archSubdir" else mp.targetPath
+            src to tgt
+        } else {
+            val baseSrc = if (RootShell.exists(candNative)) candNative else mp.sourcePath
+            val tgt = if (currentApkDir.isNotBlank()) currentApkDir else mp.targetPath
+            baseSrc to tgt
+        }
+
+        val hasSeparateLibMount = activeMountPoints.any {
+            it.isLibTarget()
+        }
+        val libHoldDir = "/dev/mountx_lib_hold_${game.packageName}"
+        var heldInternalLib = false
+        if (!isLib && !hasSeparateLibMount && !RootShell.isMountpoint(finalTarget)) {
+            val internalLibHasFiles = RootShell.execForOutput("find \"$finalTarget/lib\" -type f 2>/dev/null | head -n 1").trim().isNotBlank()
+            val sdLibHasFiles = if (isContainer) false else RootShell.execForOutput("find \"$finalSource/lib\" -type f 2>/dev/null | head -n 1").trim().isNotBlank()
+            if (internalLibHasFiles && !sdLibHasFiles) {
+                RootShell.exec("mkdir -p \"$libHoldDir\" 2>/dev/null && mount -o bind \"$finalTarget/lib\" \"$libHoldDir\" 2>/dev/null")
+                heldInternalLib = RootShell.isMountpoint(libHoldDir)
+            }
+        }
+
+        var appMountAlreadyReady = false
+        val res = if (isContainer) {
+            ensureSparseContainerCapacity(candImg, sdBase, isFat32 = false)
+            val loopDev = attachLoopDevice(candImg)
+            if (loopDev.isNotEmpty()) {
+                RootShell.exec("mkdir -p \"$finalTarget\" 2>/dev/null")
+                appMountAlreadyReady = ensureMountSlotReady(
+                    target = finalTarget,
+                    expectedSource = candImg,
+                    expectedDevice = loopDev,
+                    isContainer = true
+                )
+                if (appMountAlreadyReady) {
+                    true
+                } else {
+                    val mRes = RootShell.exec("mount -t ext4 -o rw,noatime,discard \"$loopDev\" \"$finalTarget\" 2>/dev/null || mount -t ext4 \"$loopDev\" \"$finalTarget\" 2>/dev/null")
+                    if (mRes.isSuccess || RootShell.isMountpoint(finalTarget)) {
+                        RootShell.exec("mount -o remount,bind,exec \"$finalTarget\" 2>/dev/null || mount -o remount,exec \"$finalTarget\" 2>/dev/null")
+                        true
+                    } else {
+                        detachLoopDevice(candImg)
+                        false
+                    }
+                }
+            } else false
+        } else {
+            RootShell.exec("mkdir -p \"$finalSource\" 2>/dev/null")
+            RootShell.exec("mkdir -p \"$finalTarget\" 2>/dev/null")
+            appMountAlreadyReady = ensureMountSlotReady(
+                target = finalTarget,
+                expectedSource = finalSource,
+                isNonPosix = false
+            )
+            if (appMountAlreadyReady) {
+                true
+            } else {
+                val mRes = RootShell.exec("mount -o bind \"$finalSource\" \"$finalTarget\"")
+                mRes.isSuccess || RootShell.isMountpoint(finalTarget)
+            }
+        }
+
+        return if (res || RootShell.isMountpoint(finalTarget)) {
+            if (!appMountAlreadyReady) {
+                RootShell.exec("mount -o remount,bind,exec \"$finalTarget\" 2>/dev/null || mount -o remount,exec \"$finalTarget\" 2>/dev/null")
+                RootShell.exec(RootShell.makeRprivateCmd(finalTarget))
+                RootShell.exec("touch \"$finalSource/.mountx_canary\" 2>/dev/null")
+                RootShell.exec("chown -R 1000:1000 \"$finalTarget\" 2>/dev/null")
+                RootShell.exec("chmod -R 755 \"$finalTarget\" 2>/dev/null")
+                RootShell.exec("[ -f \"$finalTarget/.mountx_canary\" ] && chmod 644 \"$finalTarget/.mountx_canary\" 2>/dev/null")
+                RootShell.exec("chcon -R u:object_r:apk_data_file:s0 \"$finalTarget\" 2>/dev/null")
+            }
+            val appZygoteBindPairs = mutableListOf<Pair<String, String>>()
+            if (!isContainer) {
+                appZygoteBindPairs.add(finalSource to finalTarget)
+            }
+            if (heldInternalLib) {
+                RootShell.exec("mkdir -p \"$finalTarget/lib\" 2>/dev/null && mount -o bind \"$libHoldDir\" \"$finalTarget/lib\" 2>/dev/null && ${RootShell.makeRprivateCmd("$finalTarget/lib")}")
+                RootShell.exec("umount -l \"$libHoldDir\" 2>/dev/null && rmdir \"$libHoldDir\" 2>/dev/null")
+            } else if (!isLib && !hasSeparateLibMount) {
+                val sdSeparateLib = "$sdBase/MountX/lib/${game.packageName}"
+                val libAbi = detectPreferredAbi(apkDir = finalTarget, sdLibRoot = sdSeparateLib)
+                val resolvedSdLib = if (RootShell.exists("$sdSeparateLib/$libAbi")) "$sdSeparateLib/$libAbi" else sdSeparateLib
+                if (RootShell.exists(resolvedSdLib) &&
+                    !RootShell.isMountpoint("$finalTarget/lib") &&
+                    !RootShell.isMountpoint("$finalTarget/lib/$libAbi") &&
+                    RootShell.execForOutput("find \"$resolvedSdLib\" -name '*.so' 2>/dev/null | head -n 1").trim().isNotBlank()
+                ) {
+                    RootShell.exec("touch \"$resolvedSdLib/.mountx_canary\" 2>/dev/null && mkdir -p \"$finalTarget/lib/$libAbi\" 2>/dev/null && mount -o bind \"$resolvedSdLib\" \"$finalTarget/lib/$libAbi\" 2>/dev/null && mount -o remount,bind,exec \"$finalTarget/lib/$libAbi\" 2>/dev/null && ${RootShell.makeRprivateCmd("$finalTarget/lib/$libAbi")} && chown -R 1000:1000 \"$finalTarget/lib/$libAbi\" 2>/dev/null && chmod -R 755 \"$finalTarget/lib/$libAbi\" 2>/dev/null && [ -f \"$finalTarget/lib/$libAbi/.mountx_canary\" ] && chmod 644 \"$finalTarget/lib/$libAbi/.mountx_canary\" 2>/dev/null")
+                    appZygoteBindPairs.add(resolvedSdLib to "$finalTarget/lib/$libAbi")
+                } else if (RootShell.exists(resolvedSdLib) && RootShell.isMountpoint("$finalTarget/lib/$libAbi")) {
+                    appZygoteBindPairs.add(resolvedSdLib to "$finalTarget/lib/$libAbi")
+                }
+            }
+            if (isContainer) {
+                val loopDev = attachLoopDevice(candImg)
+                if (loopDev.isNotBlank()) {
+                    syncContainerTargetsToZygotes(loopDev, finalTarget, preserveExec = true)
+                }
+            }
+            if (appZygoteBindPairs.isNotEmpty()) {
+                syncBindTargetsToZygotes(appZygoteBindPairs, isNonPosix = false, preserveExec = true)
+            }
+            true
+        } else {
+            if (heldInternalLib) {
+                RootShell.exec("umount -l \"$libHoldDir\" 2>/dev/null && rmdir \"$libHoldDir\" 2>/dev/null")
+            }
+            false
+        }
+    }
+
+    private suspend fun mountLegacyFallback(
+        game: GameEntry,
+        sdBase: String,
+        appUserId: Int,
+        uid: Int,
+        gid: Int,
+        namespaces: List<String>
+    ) {
+        // ── LEGACY FALLBACK (Mode PKG or FILES) ──
+        val dataSrcPath = when (game.mode) {
+            MountMode.FILES -> "$sdBase/Android/data/${game.packageName}/files"
+            MountMode.PKG -> "$sdBase/Android/data/${game.packageName}"
+        }
+        val dataRelPath = when (game.mode) {
+            MountMode.FILES -> "Android/data/${game.packageName}/files"
+            MountMode.PKG -> "Android/data/${game.packageName}"
+        }
+        val obbSrcPath = "$sdBase/Android/obb/${game.packageName}"
+        val obbRelPath = "Android/obb/${game.packageName}"
+
+        val hasData = RootShell.exists(dataSrcPath)
+        val hasObb = RootShell.exists(obbSrcPath)
+
+        if (!hasData && !hasObb) {
+            error(getAppContext().getString(R.string.error_game_data_not_found, game.packageName))
+        }
+
+        if (game.mode == MountMode.FILES) {
+            RootShell.exec("chmod 771 \"/data/user/0/${game.packageName}/databases\" 2>/dev/null")
+        }
+
+        if (hasData) {
+            bindDirectoryToNamespaces(
+                sourcePath = dataSrcPath,
+                targetPath = "/storage/emulated/$appUserId/$dataRelPath",
+                uid = uid,
+                gid = gid,
+                namespaces = namespaces,
+                autoCreateSource = false,
+                fallbackChmod = "775"
+            )
+        }
+
+        if (hasObb) {
+            bindDirectoryToNamespaces(
+                sourcePath = obbSrcPath,
+                targetPath = "/storage/emulated/$appUserId/$obbRelPath",
+                uid = uid,
+                gid = gid,
+                namespaces = namespaces,
+                autoCreateSource = false,
+                fallbackChmod = "775"
+            )
         }
     }
 

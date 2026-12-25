@@ -61,5 +61,5 @@
 }
 
 # Coil
--keep class coil.** { *; }
--dontwarn coil.**
+-keep class coil3.** { *; }
+-dontwarn coil3.**
