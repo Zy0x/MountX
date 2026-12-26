@@ -533,7 +533,7 @@ object RootShell {
             _init=0
             [ -f /dev/.mountx_initial_mounted ] && _init=1
             _wd=0
-            if pgrep -f 'service.sh' >/dev/null 2>&1; then _wd=1; fi
+            if pgrep -f '/(MountX|mountx|Mountify)/service\.sh' >/dev/null 2>&1; then _wd=1; fi
             echo "${'$'}_active|${'$'}_init|${'$'}_wd"
         """.trimIndent()
 

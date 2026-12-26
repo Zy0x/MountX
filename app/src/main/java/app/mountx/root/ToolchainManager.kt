@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
  */
 object ToolchainManager {
     const val BIN_DIR = "/dev/mountx_bin"
+    internal val ALLOWED_NATIVE_TOOLS = setOf("libbusybox.so", "libparted.so", "libsgdisk.so")
 
     /**
      * Set up the RAM-based toolchain directory with symlinks to native binaries and applets.
@@ -28,14 +29,17 @@ object ToolchainManager {
                     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs $BIN_DIR 2>/dev/null
                 fi
 
-                # 1. Symlink native library binaries extracted by Android Package Manager
+                # 1. Symlink ONLY verified CLI native binaries (never expose JNI helper libs like androidx/datastore on PATH)
                 if [ -d "$nativeLibDir" ]; then
-                    for lib in "$nativeLibDir"/lib*.so; do
+                    for tool_so in libbusybox.so libparted.so libsgdisk.so; do
+                        lib="$nativeLibDir/${'$'}tool_so"
                         [ -f "${'$'}lib" ] || continue
-                        name=$(basename "${'$'}lib" | sed 's/^lib//' | sed 's/\.so$//')
+                        name=$(echo "${'$'}tool_so" | sed 's/^lib//' | sed 's/\.so$//')
                         ln -sf "${'$'}lib" "$BIN_DIR/${'$'}name"
                     done
                 fi
+                # Clean any stale non-CLI symlinks left by older MountX versions
+                rm -f "$BIN_DIR/androidx.graphics.path" "$BIN_DIR/datastore_shared_counter" 2>/dev/null || true
 
                 # 2. Ensure Busybox applet symlinks
                 if [ -e "$BIN_DIR/busybox" ]; then

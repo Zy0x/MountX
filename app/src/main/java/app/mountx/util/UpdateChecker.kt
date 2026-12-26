@@ -29,6 +29,35 @@ class UpdateChecker @Inject constructor(
         private const val RAW_CDN_URL = "https://raw.githubusercontent.com/Zy0x/MountX/main/version.json"
         private const val GITHUB_API_URL = "https://api.github.com/repos/Zy0x/MountX/releases/latest"
         const val AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L // 12 hours throttle
+
+        internal fun isNewerVersion(remote: String, local: String): Boolean {
+            if (remote.isBlank() || local.isBlank()) return false
+            val rClean = remote.trim().removePrefix("v")
+            val lClean = local.trim().removePrefix("v")
+            val rDash = rClean.indexOf('-')
+            val lDash = lClean.indexOf('-')
+            val rBase = (if (rDash >= 0) rClean.substring(0, rDash) else rClean).split(".").map { it.toIntOrNull() ?: 0 }
+            val lBase = (if (lDash >= 0) lClean.substring(0, lDash) else lClean).split(".").map { it.toIntOrNull() ?: 0 }
+
+            val length = maxOf(rBase.size, lBase.size)
+            for (i in 0 until length) {
+                val r = rBase.getOrElse(i) { 0 }
+                val l = lBase.getOrElse(i) { 0 }
+                if (r > l) return true
+                if (r < l) return false
+            }
+            // Same base version: stable release > pre-release (e.g. 2.3.0 > 2.3.0-rc1), rc2 > rc1
+            val rPre = if (rDash >= 0) rClean.substring(rDash + 1) else null
+            val lPre = if (lDash >= 0) lClean.substring(lDash + 1) else null
+            if (rPre == null && lPre != null) return true
+            if (rPre != null && lPre == null) return false
+            if (rPre != null && lPre != null) {
+                val rRc = Regex("(?i)^rc\\.?(\\d+)$").matchEntire(rPre)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val lRc = Regex("(?i)^rc\\.?(\\d+)$").matchEntire(lPre)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (rRc != null && lRc != null) return rRc > lRc
+            }
+            return false
+        }
     }
 
     /**
@@ -234,20 +263,5 @@ class UpdateChecker @Inject constructor(
                 if (tagName.isNotBlank()) "https://github.com/Zy0x/MountX/releases/download/v$tagName/MountX-v$tagName.apk" else ""
             }
         )
-    }
-
-    private fun isNewerVersion(remote: String, local: String): Boolean {
-        if (remote.isBlank() || local.isBlank()) return false
-        val rParts = remote.split(".").mapNotNull { it.toIntOrNull() }
-        val lParts = local.split(".").mapNotNull { it.toIntOrNull() }
-
-        val length = maxOf(rParts.size, lParts.size)
-        for (i in 0 until length) {
-            val r = rParts.getOrElse(i) { 0 }
-            val l = lParts.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
-        }
-        return false
     }
 }

@@ -89,6 +89,40 @@ class SystemSyncMonitor @Inject constructor(
         const val DISK_ERROR_NOTIF_ID = 9997
         const val ACTION_DISK_ERROR = "app.mountx.ACTION_DISK_ERROR"
         private const val REMOUNT_SETTLE_MS = 3_000L
+
+        private fun isPathUnder(path: String, base: String): Boolean {
+            val p = path.trimEnd('/')
+            val b = base.trimEnd('/')
+            if (p.isBlank() || b.isBlank()) return false
+            return p == b || p.startsWith("$b/")
+        }
+
+        internal fun isGameDependentOnDetachedPath(
+            game: app.mountx.data.model.AppEntry,
+            sdBase: String,
+            detachedPath: String,
+            detachedUuid: String? = null
+        ): Boolean {
+            if (game.mountStatus != MountStatus.MOUNTED) return false
+            val cleanDetached = detachedPath.trimEnd('/')
+            if (game.mountPoints.isEmpty()) {
+                return cleanDetached.isBlank() || isPathUnder(sdBase, cleanDetached) || isPathUnder(cleanDetached, sdBase)
+            }
+            val enabledPoints = game.mountPoints.filter { it.enabled }
+            if (enabledPoints.isEmpty()) return false
+            return enabledPoints.any { mp ->
+                val src = mp.sourcePath.trimEnd('/')
+                val uuidHit = !detachedUuid.isNullOrBlank() &&
+                    mp.diskUuid?.equals(detachedUuid, ignoreCase = true) == true
+                val pathHit = cleanDetached.isNotBlank() && isPathUnder(src, cleanDetached)
+                val fallbackBaseHit = cleanDetached.isBlank() && isPathUnder(src, sdBase)
+                uuidHit || pathHit || fallbackBaseHit
+            }
+        }
+
+        internal fun shouldAutoRemountOnConnect(game: app.mountx.data.model.AppEntry): Boolean {
+            return game.isEnabled && game.mountStatus == MountStatus.DISK_DETACHED
+        }
     }
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -385,26 +419,20 @@ class SystemSyncMonitor @Inject constructor(
         }
 
         // 2. Primary MicroSD is still alive and mounted! Do NOT unmount /data/sdext2 or panic.
-        if (ejectedPath.isNotBlank() && ejectedPath != sdBase) {
+        if (ejectedPath.isNotBlank() && !isPathUnder(sdBase, ejectedPath)) {
             try {
+                val ejectedUuid = ejectedPath.substringAfterLast('/').takeIf {
+                    ejectedPath.startsWith("/mnt/media_rw/") || ejectedPath.startsWith("/storage/")
+                }
                 val games = gameDao.getAllGamesSync()
                 var anyDetached = false
                 for (game in games) {
-                    if (game.mountStatus != MountStatus.MOUNTED) continue
-                    val hasMountOnEjected = game.mountPoints.any { mp ->
-                        mp.enabled && (
-                            mp.sourcePath.startsWith(ejectedPath) ||
-                            (mp.diskUuid != null && ejectedPath.contains(mp.diskUuid, ignoreCase = true)) ||
-                            (!RootShell.exists(mp.sourcePath) && mp.sourcePath.startsWith("/mnt/media_rw/"))
-                        )
-                    }
-                    if (hasMountOnEjected) {
-                        AppLogger.warn("SystemSyncMonitor", "Game ${game.displayName} depends on detached storage $ejectedPath. Safely unmounting & suspending...")
-                        mountManager.unmountGame(game)
-                        RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
-                        gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
-                        anyDetached = true
-                    }
+                    if (!isGameDependentOnDetachedPath(game, sdBase, ejectedPath, ejectedUuid)) continue
+                    AppLogger.warn("SystemSyncMonitor", "App ${game.displayName} depends on detached storage $ejectedPath. Safely unmounting & suspending...")
+                    mountManager.unmountGame(game)
+                    RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
+                    gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
+                    anyDetached = true
                 }
                 if (anyDetached) {
                     mountNotificationManager.syncActiveMountNotification()
@@ -430,20 +458,19 @@ class SystemSyncMonitor @Inject constructor(
 
         val sdBase = runCatching { appPreferences.sdBasePath.first() }.getOrDefault("/data/sdext2")
 
-        // 1. Kill active game processes, suspend Launcher icon, and mark status as DISK_DETACHED
+        // 1. Stop & suspend ONLY apps actively MOUNTED on the detached primary disk (never touch unmounted/other-disk apps)
         try {
             val games = gameDao.getAllGamesSync()
             for (game in games) {
-                val pgrep = RootShell.exec("pgrep -f \"${game.packageName}\" 2>/dev/null")
-                if (pgrep.isSuccess && pgrep.output.isNotBlank()) {
+                if (!isGameDependentOnDetachedPath(game, sdBase, sdBase)) continue
+                val pidCheck = RootShell.exec("pidof \"${game.packageName}\" 2>/dev/null")
+                if (pidCheck.isSuccess && pidCheck.output.isNotBlank()) {
                     RootShell.exec("am force-stop \"${game.packageName}\" 2>/dev/null")
-                    AppLogger.warn("SystemSyncMonitor", "Force-stopped active process: ${game.packageName}")
+                    AppLogger.warn("SystemSyncMonitor", "Force-stopped active mounted process: ${game.packageName}")
                 }
-                if (game.mountStatus == MountStatus.MOUNTED || game.isEnabled) {
-                    // Suspend package so icon stays visible in Android Launcher (greyed out / paused) instead of crashing
-                    RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
-                    gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
-                }
+                // Suspend package so icon stays visible in Android Launcher (greyed out / paused) instead of crashing
+                RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
+                gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
             }
         } catch (e: Exception) {
             AppLogger.error("SystemSyncMonitor", "Failed to check/kill processes: ${e.message}")
@@ -503,19 +530,18 @@ class SystemSyncMonitor @Inject constructor(
 
         AppLogger.error("SystemSyncMonitor", "CRITICAL DISK ERROR: $diskName - $details")
 
-        // 1. Force-stop active game processes to prevent crash loops / freezing
+        // 1. Force-stop & suspend ONLY apps actively MOUNTED on the failing disk (never touch unmounted/other-disk apps)
         try {
             val games = gameDao.getAllGamesSync()
             for (game in games) {
-                val pgrep = RootShell.exec("pgrep -f \"${game.packageName}\" 2>/dev/null")
-                if (pgrep.isSuccess && pgrep.output.isNotBlank()) {
+                if (!isGameDependentOnDetachedPath(game, sdBase, sdBase)) continue
+                val pidCheck = RootShell.exec("pidof \"${game.packageName}\" 2>/dev/null")
+                if (pidCheck.isSuccess && pidCheck.output.isNotBlank()) {
                     RootShell.exec("am force-stop \"${game.packageName}\" 2>/dev/null")
-                    AppLogger.warn("SystemSyncMonitor", "Force-stopped active process: ${game.packageName}")
+                    AppLogger.warn("SystemSyncMonitor", "Force-stopped active mounted process on failing disk: ${game.packageName}")
                 }
-                if (game.mountStatus == MountStatus.MOUNTED) {
-                    RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
-                    gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
-                }
+                RootShell.exec("pm suspend \"${game.packageName}\" 2>/dev/null")
+                gameDao.updateMountStatus(game.packageName, MountStatus.DISK_DETACHED)
             }
         } catch (e: Exception) {
             AppLogger.error("SystemSyncMonitor", "Failed to check/kill processes on disk error: ${e.message}")
@@ -562,8 +588,13 @@ class SystemSyncMonitor @Inject constructor(
 
         val sdBase = runCatching { appPreferences.sdBasePath.first() }.getOrDefault("/data/sdext2")
 
-        // Clear unmounted flag as card was just inserted/connected
-        RootShell.exec("rm -f /dev/.mountx_unmounted /dev/.mountx_disk_error 2>/dev/null")
+        // Respect intentional user unmount (/dev/.mountx_unmounted); only clear stale disk error markers
+        if (RootShell.exists("/dev/.mountx_unmounted") || RootShell.exists("/dev/.mountx_migrating")) {
+            AppLogger.info("SystemSyncMonitor", "Skipping hot-plug auto-remount: user intentionally unmounted or migration active.")
+            _events.emit(SystemSyncEvent.RefreshAll)
+            return@withLock
+        }
+        RootShell.exec("rm -f /dev/.mountx_disk_error 2>/dev/null")
 
         // Re-mount SD partition if not already mounted
         val isSdMounted = RootShell.exec("mountpoint -q \"$sdBase\" 2>/dev/null && echo YES").output.contains("YES")
@@ -624,7 +655,7 @@ class SystemSyncMonitor @Inject constructor(
                     }
                 }
 
-                if (activeGame.mountStatus == MountStatus.DISK_DETACHED || activeGame.mountStatus == MountStatus.MOUNTED || activeGame.mountStatus == MountStatus.UNMOUNTED) {
+                if (shouldAutoRemountOnConnect(activeGame)) {
                     if (!app.mountx.root.AppPackageInspector.isPackageInstalledHealthyRoot(pkg, listOf(sdBase), activeGame.mountPoints)) {
                         gameDao.updateMountStatus(pkg, MountStatus.UNMOUNTED)
                         AppLogger.warn("SystemSyncMonitor", "Skipping remount for $pkg: APK is missing/broken on OS.")

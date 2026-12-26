@@ -46,11 +46,13 @@ fun ModuleInstallDialog(
     var isOperating by remember { mutableStateOf(false) }
     var operationMessage by remember { mutableStateOf<String?>(null) }
     var isDisabledState by remember { mutableStateOf(false) }
-    var rootSolution by remember { mutableStateOf(RootSolution.NONE) }
+    var rootSolution by remember { mutableStateOf(RootDetector.cachedInfo?.rootSolution ?: RootSolution.NONE) }
 
     LaunchedEffect(Unit) {
-        val info = RootDetector.getRootAndModuleInfo(forceRefresh = true)
-        rootSolution = info.rootSolution
+        val info = RootDetector.getRootAndModuleInfo(forceRefresh = RootDetector.cachedInfo == null)
+        if (info.rootSolution != RootSolution.NONE || rootSolution == RootSolution.NONE) {
+            rootSolution = info.rootSolution
+        }
         isDisabledState = ModuleManager.isModuleDisabled()
     }
 

@@ -288,8 +288,10 @@ class DiagnosticManager @Inject constructor(
             issues.add(context.getString(R.string.diag_issue_microsd_space_critical, freeMb))
         }
 
-        // 4. Watchdog Process Status
-        val pgrepWatchdog = RootShell.exec("pgrep -f \"service.sh\" 2>/dev/null || pgrep -f \"mount_watchdog\" 2>/dev/null")
+        // 4. MountX Watchdog Process Status (match MountX module paths only — never match other modules' service.sh)
+        val pgrepWatchdog = RootShell.exec(
+            "pgrep -f '/(MountX|mountx|Mountify)/service\\.sh' 2>/dev/null || ([ -f /dev/.mountx_service.pid ] && _p=\$(cat /dev/.mountx_service.pid 2>/dev/null | tr -d ' \\r\\t\\n') && [ -n \"\$_p\" ] && [ -d \"/proc/\$_p\" ] && echo \"\$_p\")"
+        )
         val isWatchdogActive = pgrepWatchdog.isSuccess && pgrepWatchdog.output.isNotBlank()
         val watchdogPid = pgrepWatchdog.output.trim().lines().firstOrNull() ?: "None"
         if (!isWatchdogActive) {

@@ -974,7 +974,9 @@ __MX_ZC__
                 validateMountPreconditions(game, activeMountPoints, autoCreateSource)
             } else {
                 val hasLegacySrc = RootShell.exists("$sdBase/MountX/Android/data/${game.packageName}") ||
-                    RootShell.exists("$sdBase/MountX/Android/obb/${game.packageName}")
+                    RootShell.exists("$sdBase/MountX/Android/obb/${game.packageName}") ||
+                    RootShell.exists("$sdBase/Android/data/${game.packageName}") ||
+                    RootShell.exists("$sdBase/Android/obb/${game.packageName}")
                 if (!hasLegacySrc) {
                     throw IllegalStateException(ctx.getString(R.string.error_no_sd_directory_found))
                 }
@@ -1673,17 +1675,20 @@ __MX_ZC__
         gid: Int,
         namespaces: List<String>
     ) {
-        // ── LEGACY FALLBACK (Mode PKG or FILES) ──
-        val dataSrcPath = when (game.mode) {
-            MountMode.FILES -> "$sdBase/Android/data/${game.packageName}/files"
-            MountMode.PKG -> "$sdBase/Android/data/${game.packageName}"
-        }
-        val dataRelPath = when (game.mode) {
+        // ── LEGACY FALLBACK (Mode PKG or FILES — checks both MountX/Android and Android roots) ──
+        val dataRelSuffix = when (game.mode) {
             MountMode.FILES -> "Android/data/${game.packageName}/files"
             MountMode.PKG -> "Android/data/${game.packageName}"
         }
-        val obbSrcPath = "$sdBase/Android/obb/${game.packageName}"
+        val mountxDataSrc = "$sdBase/MountX/$dataRelSuffix"
+        val plainDataSrc = "$sdBase/$dataRelSuffix"
+        val dataSrcPath = if (RootShell.exists(mountxDataSrc)) mountxDataSrc else plainDataSrc
+        val dataRelPath = dataRelSuffix
+
         val obbRelPath = "Android/obb/${game.packageName}"
+        val mountxObbSrc = "$sdBase/MountX/$obbRelPath"
+        val plainObbSrc = "$sdBase/$obbRelPath"
+        val obbSrcPath = if (RootShell.exists(mountxObbSrc)) mountxObbSrc else plainObbSrc
 
         val hasData = RootShell.exists(dataSrcPath)
         val hasObb = RootShell.exists(obbSrcPath)
@@ -2485,6 +2490,9 @@ __MX_ZC__
                 sweepUnmountPackage(game.packageName)
             }
 
+            // Ensure app process is stopped cleanly BEFORE reporting completion
+            forceStopApp(game.packageName)
+
             onProgress?.invoke(
                 OperationProgress(
                     type = opType,
@@ -2498,7 +2506,6 @@ __MX_ZC__
                     isSuccess = true
                 )
             )
-            forceStopApp(game.packageName)
             Unit
         }.onFailure { err ->
             onProgress?.invoke(
@@ -2538,6 +2545,15 @@ __MX_ZC__
                     if [ -f /data/adb/modules/MountX/mountpoints.conf ]; then
                       PACKAGES=${'$'}(grep -vE '^(#|[[:space:]]*${'$'})' /data/adb/modules/MountX/mountpoints.conf 2>/dev/null | cut -d'|' -f1 | tr -d '\r' | sort -u)
                     fi
+                    SB_LOOPS=" "
+                    for _lrow in ${'$'}(losetup -a 2>/dev/null | tr ' ' '_'); do
+                      case "${'$'}_lrow" in
+                        *"($sdBase/"*)
+                          _ldev=${'$'}{_lrow%%:*}
+                          [ -n "${'$'}_ldev" ] && SB_LOOPS="${'$'}SB_LOOPS${'$'}_ldev "
+                          ;;
+                      esac
+                    done
 ${ZYGOTE_MNT_PIDS_SNIPPET}
                     for i in 1 2 3 4; do
                       targets=""
@@ -2552,25 +2568,15 @@ ${ZYGOTE_MNT_PIDS_SNIPPET}
                         is_target=0
                         if [ -n "${'$'}SD_BLOCK" ] && [ "${'$'}dev" = "${'$'}SD_BLOCK" ]; then
                           is_target=1
-                        else
-                          case "${'$'}root" in
-                            *MountX*|*.mountx*) is_target=1 ;;
+                        elif [ "${'$'}SB_LOOPS" != " " ]; then
+                          case "${'$'}SB_LOOPS" in
+                            *" ${'$'}dev "*) is_target=1 ;;
                           esac
-                          if [ "${'$'}is_target" -eq 0 ]; then
-                            case "${'$'}mnt" in
-                              *.mountx*|*MountX*) is_target=1 ;;
-                              *)
-                                for pkg in ${'$'}PACKAGES; do
-                                  case "${'$'}mnt" in
-                                    */${'$'}pkg|*/${'$'}pkg/*|*/${'$'}pkg-*|*/${'$'}pkg-*/*)
-                                      is_target=1
-                                      break
-                                      ;;
-                                  esac
-                                done
-                                ;;
-                            esac
-                          fi
+                        fi
+                        if [ "${'$'}is_target" -eq 0 ] && [ -z "${'$'}SD_BLOCK" ]; then
+                          case "${'$'}root" in
+                            *"$sdBase"/*) is_target=1 ;;
+                          esac
                         fi
                         if [ ${'$'}is_target -eq 1 ]; then
                           targets="${'$'}targets
@@ -2727,18 +2733,17 @@ EOF_MNTS
         if (packageName.isBlank()) return@withContext
         AppLogger.info("MountManager", "Force-stopping all processes for package: $packageName")
         RootShell.exec("am force-stop \"$packageName\" 2>/dev/null")
-        RootShell.exec("pkill -9 -f \"$packageName\" 2>/dev/null || true")
-        RootShell.exec("killall -9 \"$packageName\" 2>/dev/null || true")
-        delay(150)
+        delay(100)
     }
 
     /**
      * Checks whether an application process is actively running in the background or foreground.
+     * Uses exact process matching (pidof) to avoid substring collisions with sibling packages.
      */
     suspend fun isGameRunning(packageName: String): Boolean = withContext(Dispatchers.IO) {
         if (packageName.isBlank()) return@withContext false
-        val pgrepRes = RootShell.exec("pgrep -f \"$packageName\" 2>/dev/null || pidof \"$packageName\" 2>/dev/null")
-        pgrepRes.isSuccess && pgrepRes.output.isNotBlank()
+        val pidRes = RootShell.exec("pidof \"$packageName\" 2>/dev/null")
+        pidRes.isSuccess && pidRes.output.isNotBlank()
     }
 
     /**
@@ -2780,9 +2785,9 @@ EOF_MNTS
      */
     suspend fun boostGameIo(packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val pgrep = RootShell.exec("pgrep -f \"$packageName\" 2>/dev/null")
-            if (pgrep.isSuccess && pgrep.output.isNotBlank()) {
-                val pids = pgrep.stdout.map { it.trim() }.filter { it.isNotBlank() }
+            val pidRes = RootShell.exec("pidof \"$packageName\" 2>/dev/null")
+            if (pidRes.isSuccess && pidRes.output.isNotBlank()) {
+                val pids = pidRes.output.trim().split(Regex("\\s+")).filter { it.isNotBlank() && it.all(Char::isDigit) }
                 for (pid in pids) {
                     RootShell.exec("ionice -c 1 -n 0 -p $pid 2>/dev/null || ionice -c 2 -n 0 -p $pid 2>/dev/null")
                     RootShell.exec("renice -n -10 -p $pid 2>/dev/null")
