@@ -183,6 +183,8 @@ fun LogsScreen(
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 context.startActivity(openIntent)
+                            }.onFailure { e ->
+                                app.mountx.util.AppLogger.warn("LogsScreen", "Failed to open exported log: ${e.message}")
                             }
                         }
                     }
@@ -263,7 +265,7 @@ fun LogsScreen(
                     }
                     IconButton(
                         onClick = { viewModel.clearLog() },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             Icons.Default.ClearAll,
@@ -277,11 +279,11 @@ fun LogsScreen(
                             refreshRotation += 360f
                             viewModel.refreshLogs()
                         },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.common_refresh),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(16.dp)

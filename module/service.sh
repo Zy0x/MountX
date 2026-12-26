@@ -1062,8 +1062,9 @@ _mx_ensure_f2fs_fast_opts() {
 
 # ── Mount the SD partition (Smart Multi-FS: blkid detection + NTFS support) ───
 mount_sd() {
+    local max_attempts="${1:-5}"
     local attempts=0
-    while [ "${attempts}" -lt 5 ]; do
+    while [ "${attempts}" -lt "${max_attempts}" ]; do
         if mx_is_mounted "${SD_BASE}"; then
             mx_make_rprivate "${SD_BASE}"
             _mx_ensure_f2fs_fast_opts "${SD_BASE}"
@@ -1221,8 +1222,10 @@ mount_sd() {
         fi
 
         attempts=$((attempts + 1))
-        log_warn "Waiting for storage block device ${SD_BLOCK} (attempt ${attempts}/5)..."
-        sleep 2
+        if [ "${attempts}" -lt "${max_attempts}" ]; then
+            log_warn "Waiting for storage block device ${SD_BLOCK} (attempt ${attempts}/${max_attempts})..."
+            sleep 2
+        fi
     done
 
     if mx_is_mounted "${SD_BASE}"; then
@@ -1231,7 +1234,7 @@ mount_sd() {
         return 0
     fi
 
-    log_error "Failed to mount SD after 5 attempts. Continuing without terminating service to preserve system state."
+    log_error "Failed to mount SD after ${max_attempts} attempt(s). Continuing without terminating service to preserve system state."
     return 1
 }
 
@@ -3245,12 +3248,16 @@ __MX_DETACH__
 
     _mx_advance_recovery_backoff() {
         RECOVERY_STREAK=$((RECOVERY_STREAK + 1))
-        if [ ${RECOVERY_STREAK} -le 4 ]; then
-            CHECK_INTERVAL=5
-        elif [ ${RECOVERY_STREAK} -le 6 ]; then
+        if [ ${RECOVERY_STREAK} -le 1 ]; then
             CHECK_INTERVAL=15
-        else
+        elif [ ${RECOVERY_STREAK} -eq 2 ]; then
+            CHECK_INTERVAL=30
+        elif [ ${RECOVERY_STREAK} -eq 3 ]; then
             CHECK_INTERVAL=60
+        elif [ ${RECOVERY_STREAK} -eq 4 ]; then
+            CHECK_INTERVAL=180
+        else
+            CHECK_INTERVAL=300
         fi
     }
 
@@ -3374,16 +3381,18 @@ __MX_DETACH__
                 fi
             else
                 _mx_acquire_apply_lock 30 "${WATCHDOG_SELF_PID}" || return 0
-                log_warn "[Watchdog] SD_BASE ${SD_BASE} lost! Re-mounting ${blk_dev}..."
-                mount_sd
+                local _retry_attempts=5
+                [ "${RECOVERY_STREAK}" -ge 2 ] && _retry_attempts=1
+                log_warn "[Watchdog] SD_BASE ${SD_BASE} lost! Re-mounting ${blk_dev} (attempts=${_retry_attempts}, next_backoff=${CHECK_INTERVAL}s)..."
+                mount_sd "${_retry_attempts}"
                 if mx_is_mounted "${SD_BASE}"; then
                     log_info "[Watchdog] SD_BASE re-mounted. Re-applying bind mounts..."
                     _mx_reapply_mounts_after_recovery
                     return 0
                 else
                     _mx_release_apply_lock "${WATCHDOG_SELF_PID}"
-                    log_error "[Watchdog] SD_BASE re-mount failed."
                     _mx_advance_recovery_backoff
+                    log_error "[Watchdog] SD_BASE re-mount failed (streak=${RECOVERY_STREAK}, backing off ${CHECK_INTERVAL}s)."
                     return 1
                 fi
             fi
@@ -3982,13 +3991,20 @@ main() {
         _prev_pid=$(cat "${PID_FILE}" 2>/dev/null | tr -d ' \r\t\n')
         if [ -n "${_prev_pid}" ] && [ "${_prev_pid}" != "$$" ] && [ -d "/proc/${_prev_pid}" ]; then
             log_info "[Supervisor] Stopping previous watchdog supervisor (PID=${_prev_pid})..."
-            kill -9 "${_prev_pid}" 2>/dev/null || true
-            pkill -P "${_prev_pid}" 2>/dev/null || true
+            kill -TERM "${_prev_pid}" 2>/dev/null || true
+            pkill -TERM -P "${_prev_pid}" 2>/dev/null || true
+            sleep 1
+            if [ -d "/proc/${_prev_pid}" ]; then
+                kill -9 "${_prev_pid}" 2>/dev/null || true
+                pkill -9 -P "${_prev_pid}" 2>/dev/null || true
+            fi
         fi
     fi
     for _orphan in $(pgrep -f "${MODULE_DIR}/service.sh" 2>/dev/null); do
         if [ "${_orphan}" != "$$" ] && [ "${_orphan}" != "$PPID" ]; then
-            kill -9 "${_orphan}" 2>/dev/null || true
+            kill -TERM "${_orphan}" 2>/dev/null || true
+            sleep 1
+            [ -d "/proc/${_orphan}" ] && kill -9 "${_orphan}" 2>/dev/null || true
         fi
     done
 

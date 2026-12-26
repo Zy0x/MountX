@@ -819,7 +819,7 @@ private fun DiscoveredOrphanActionDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = if (isReady) {
-                        val st = apkStatus!!
+                        val st = apkStatus
                         stringResource(
                             R.string.dialog_install_discovered_desc,
                             st.versionName?.let { "v$it" } ?: "APK",
@@ -873,6 +873,8 @@ private fun DiscoveredOrphanActionDialog(
                                     Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
+                            }.onFailure { e ->
+                                app.mountx.util.AppLogger.warn("AppsScreen", "Failed to open store fallback for $pkg: ${e.message}")
                             }
                         }
                     },
@@ -1010,7 +1012,7 @@ fun GamesContent(
                             IconButton(
                                 onClick = onMountAll,
                                 enabled = unmountedCount > 0,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1036,7 +1038,7 @@ fun GamesContent(
                             IconButton(
                                 onClick = { showUnmountAllConfirm = true },
                                 enabled = mountedCount > 0,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1062,7 +1064,7 @@ fun GamesContent(
                             IconButton(
                                 onClick = onCleanAllCacheClick,
                                 enabled = games.isNotEmpty(),
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1086,7 +1088,7 @@ fun GamesContent(
                             Box {
                                 IconButton(
                                     onClick = { showSortMenu = true },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1320,13 +1322,13 @@ fun GamesContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
                                 onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.common_clear),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }

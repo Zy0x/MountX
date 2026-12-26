@@ -31,6 +31,66 @@ class UpdateChecker @Inject constructor(
         private const val RAW_CDN_URL = "https://raw.githubusercontent.com/Zy0x/MountX/main/version.json"
         private const val GITHUB_API_URL = "https://api.github.com/repos/Zy0x/MountX/releases/latest"
         const val AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L // 12 hours throttle
+        private val TRUSTED_ASSET_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        )
+
+        internal fun isTrustedUpdateUrl(url: String): Boolean {
+            val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+            val host = parsed.host?.lowercase() ?: return false
+            if (host !in TRUSTED_ASSET_HOSTS) return false
+            if (host == "github.com") {
+                val path = parsed.path ?: return false
+                if (!path.startsWith("/Zy0x/MountX/")) return false
+            }
+            return true
+        }
+
+        private fun sha256OfFile(file: File): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun readSigningCertSha256(
+            pm: android.content.pm.PackageManager,
+            apkPath: String?,
+            installedPkg: String?
+        ): Set<String> {
+            val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                android.content.pm.PackageManager.GET_SIGNATURES
+            }
+            val info = when {
+                apkPath != null -> pm.getPackageArchiveInfo(apkPath, flags)
+                installedPkg != null -> pm.getPackageInfo(installedPkg, flags)
+                else -> null
+            } ?: return emptySet()
+            val sigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                info.signingInfo?.let { si ->
+                    if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+                }
+            } else {
+                info.signatures
+            } ?: return emptySet()
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            return sigs.map { sig ->
+                md.reset()
+                md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.toSet()
+        }
 
         internal fun isNewerVersion(remote: String, local: String): Boolean {
             if (remote.isBlank() || local.isBlank()) return false
@@ -119,30 +179,53 @@ class UpdateChecker @Inject constructor(
                 onStatus(context.getString(R.string.update_downloading_apk, info.latestVersion))
             }
 
-            var apkUrl = info.directApkUrl.takeIf { it.endsWith(".apk", ignoreCase = true) }
-            if (apkUrl.isNullOrBlank()) {
-                val apiInfo = runCatching { fetchFromGitHubApi() }.getOrNull()
-                apkUrl = apiInfo?.directApkUrl?.takeIf { it.endsWith(".apk", ignoreCase = true) }
-                    ?: "https://github.com/Zy0x/MountX/releases/download/v${info.latestVersion}/MountX-v${info.latestVersion}.apk"
+            val resolvedApkUrl: String = info.directApkUrl.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                ?: runCatching { fetchFromGitHubApi() }.getOrNull()
+                    ?.directApkUrl?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                ?: "https://github.com/Zy0x/MountX/releases/download/v${info.latestVersion}/MountX-v${info.latestVersion}.apk"
+            if (!isTrustedUpdateUrl(resolvedApkUrl)) {
+                error("Refusing untrusted update URL")
             }
 
             val cacheApk = File(context.cacheDir, "mountx_self_update.apk")
             cacheApk.delete()
 
-            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "MountX-App")
-                connectTimeout = 15_000
-                readTimeout = 120_000
-            }
-            if (conn.responseCode !in 200..299) {
-                error("HTTP ${conn.responseCode}")
-            }
-            conn.inputStream.use { input ->
-                FileOutputStream(cacheApk).use { output ->
-                    input.copyTo(output)
+            var currentUrl: String = resolvedApkUrl
+            var conn: HttpURLConnection? = null
+            var redirects = 0
+            while (true) {
+                if (!isTrustedUpdateUrl(currentUrl)) {
+                    error("Refusing redirect to untrusted update URL")
                 }
+                conn?.disconnect()
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "MountX-App")
+                    connectTimeout = 15_000
+                    readTimeout = 120_000
+                }
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location") ?: error("Redirect missing Location header")
+                    redirects++
+                    if (redirects > 5) error("Too many redirects while downloading update")
+                    currentUrl = loc
+                    continue
+                }
+                if (code !in 200..299) {
+                    error("HTTP $code")
+                }
+                break
+            }
+            try {
+                conn.inputStream.use { input ->
+                    FileOutputStream(cacheApk).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            } finally {
+                conn.disconnect()
             }
 
             val header = ByteArray(2)
@@ -151,6 +234,20 @@ class UpdateChecker @Inject constructor(
                 cacheApk.delete()
                 error("Invalid APK archive")
             }
+
+            // Verify downloaded APK signature matches installed MountX certificate before invoking root pm install
+            val installedCerts = runCatching {
+                readSigningCertSha256(context.packageManager, apkPath = null, installedPkg = context.packageName)
+            }.getOrDefault(emptySet())
+            val archiveCerts = runCatching {
+                readSigningCertSha256(context.packageManager, apkPath = cacheApk.absolutePath, installedPkg = null)
+            }.getOrDefault(emptySet())
+            if (archiveCerts.isEmpty() || (installedCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty())) {
+                cacheApk.delete()
+                AppLogger.error("UpdateChecker", "Downloaded APK signature mismatch; aborting install")
+                error("Update APK signature does not match installed MountX certificate")
+            }
+            AppLogger.info("UpdateChecker", "Verified update APK signature (${archiveCerts.first().take(12)}…, ${sha256OfFile(cacheApk).take(12)}…)")
 
             withContext(Dispatchers.Main) {
                 onStatus(context.getString(R.string.update_installing_apk))

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
@@ -265,7 +266,7 @@ private fun DiskToolsHeader(
             } else {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -301,7 +302,7 @@ private fun DiskToolsHeader(
 
         IconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Close,

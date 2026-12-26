@@ -92,7 +92,9 @@ object RootShell {
             }
             try {
                 existing?.close()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                AppLogger.warn("RootShell", "Closing existing libsu shell failed: ${e.message}")
+            }
 
             // 1. Clear MainShell.mainShell[0]
             try {
@@ -225,7 +227,9 @@ object RootShell {
                     try {
                         process = Runtime.getRuntime().exec(suCmd)
                         break
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        AppLogger.warn("RootShell", "Stderr drain failed: ${e.message}")
+                    }
                 }
 
                 if (process == null) {
@@ -239,7 +243,9 @@ object RootShell {
                         p.errorStream.bufferedReader().useLines { lines ->
                             lines.forEach { stderrList.add(it) }
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        AppLogger.warn("RootShell", "Stderr drain failed: ${e.message}")
+                    }
                 }
 
                 p.inputStream.bufferedReader().useLines { lines ->
@@ -254,9 +260,17 @@ object RootShell {
             } catch (e: Exception) {
                 AppLogger.error("RootShell", "execStreaming error: ${e.message}")
                 stderrList.add(e.message ?: "Unknown error")
-                try { process?.destroyForcibly() } catch (_: Exception) {}
+                try {
+                    process?.destroyForcibly()
+                } catch (e: Exception) {
+                    AppLogger.warn("RootShell", "destroyForcibly failed: ${e.message}")
+                }
             } finally {
-                try { process?.destroy() } catch (_: Exception) {}
+                try {
+                    process?.destroy()
+                } catch (e: Exception) {
+                    AppLogger.warn("RootShell", "process.destroy failed: ${e.message}")
+                }
             }
 
             ShellResult(

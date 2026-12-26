@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1921,7 +1922,6 @@ private fun DashboardTelemetryCard(
                 val diskIcon = when (disk.diskType) {
                     DiskType.USB_OTG -> Icons.Default.Usb
                     DiskType.MICRO_SD -> Icons.Default.SdCard
-                    else -> Icons.Default.SdStorage
                 }
                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 val diskIconTint = when (disk.diskType) {
@@ -2395,7 +2395,7 @@ private fun NamespaceVerificationBottomSheet(
 
                 IconButton(
                     onClick = onRefreshTelemetry,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,

@@ -563,6 +563,8 @@
     <string name="common_confirm">Confirm</string>
     <string name="common_close">Close</string>
     <string name="common_back">Back</string>
+    <string name="common_clear">Clear</string>
+    <string name="common_refresh">Refresh</string>
     <string name="common_retry">Retry</string>
     <string name="common_save">Save</string>
     <string name="common_loading">Loading…</string>

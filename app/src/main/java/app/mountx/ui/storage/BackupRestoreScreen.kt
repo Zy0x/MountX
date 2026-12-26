@@ -98,7 +98,9 @@ fun BackupRestoreScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
+                .padding(paddingValues)
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max = 760.dp),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

@@ -191,7 +191,7 @@ fun RootDirectoryPickerSheet(
 
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,

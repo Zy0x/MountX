@@ -389,7 +389,7 @@ fun AppDetailView(
                 navigationIcon = {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -452,7 +452,7 @@ fun AppDetailView(
                                 val activeEmerald = if (isDark) CyberEmerald else ForestGreenLight
                                 IconButton(
                                     onClick = { onSaveGame(game.copy(mountPoints = currentMountPoints)) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -476,7 +476,7 @@ fun AppDetailView(
                             // Delete App Button
                             IconButton(
                                 onClick = onDelete,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -4931,7 +4931,7 @@ private fun SmartStoragePartitionBottomSheet(
 
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -6602,7 +6602,7 @@ private fun InfoRowItem(
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(
                 onClick = { onCopy?.invoke() },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,

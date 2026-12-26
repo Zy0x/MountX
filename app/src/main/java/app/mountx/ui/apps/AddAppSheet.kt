@@ -178,7 +178,7 @@ fun AddAppPicker(
             navigationIcon = {
                 IconButton(
                     onClick = handleBackPress,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -193,7 +193,7 @@ fun AddAppPicker(
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
@@ -642,7 +642,7 @@ private fun BrowseAppListView(
                 if (searchQuery.isNotEmpty()) {
                     IconButton(
                         onClick = { onSearchQueryChange("") },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
@@ -1292,11 +1292,11 @@ private fun ManualAppView(
                             manualPackage = ""
                             if (!isNameManuallyEdited) manualName = ""
                         },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.common_clear),
                             tint = fieldPlaceholder,
                             modifier = Modifier.size(16.dp)
                         )

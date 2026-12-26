@@ -901,7 +901,7 @@ private fun DynamicIslandFeedback(
                 if (!isSuccess) {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             Icons.Default.Close,
@@ -2338,7 +2338,7 @@ private fun PartitionWizardDialog(
                         IconButton(
                             onClick = onClose,
                             enabled = !isRepartitioning,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         ) {
                             Icon(
                                 Icons.Default.Close,
@@ -2840,7 +2840,7 @@ private fun WizardPartitionCard(
                 if (totalCount > 1) {
                     IconButton(
                         onClick = onRemove,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             Icons.Default.Delete,

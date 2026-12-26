@@ -618,6 +618,13 @@ class StorageManager(
             return clean.ifBlank { fallback }
         }
 
+        internal const val IOSCHED_WRITE_EXPIRE_MS = 250
+        internal const val IOSCHED_WRITES_STARVED = 2
+        internal const val IOSCHED_FIFO_BATCH = 64
+
+        internal fun resolveIoReadExpireMs(readAheadKb: Int): Int =
+            if (readAheadKb <= 64) 24 else 50
+
         internal fun isProtectedSystemMount(blockDevice: String, mountLines: List<String>): Boolean {
             val cleanTarget = blockDevice.trim().trimEnd('/')
             if (cleanTarget.isBlank() || !cleanTarget.startsWith("/dev/block/")) return true
@@ -4464,7 +4471,7 @@ __MX_SM_DETACH__
         runCatching {
             val cleanDisk = diskName.substringAfterLast("/").trim()
             val queueDir = "/sys/block/$cleanDisk/queue"
-            val readExpire = if (config.readAheadKb <= 64) 8 else 10
+            val readExpire = resolveIoReadExpireMs(config.readAheadKb)
             val applyScript = """
                 qDir="$queueDir"
                 bdiRa="/sys/class/block/$cleanDisk/bdi/read_ahead_kb"
@@ -4496,9 +4503,9 @@ __MX_SM_DETACH__
                     [ -w "${'$'}qDir/wbt_lat_usec" ] && echo 2000 > "${'$'}qDir/wbt_lat_usec" 2>/dev/null || true
                     if [ -d "${'$'}qDir/iosched" ]; then
                         [ -w "${'$'}qDir/iosched/read_expire" ] && echo $readExpire > "${'$'}qDir/iosched/read_expire" 2>/dev/null || true
-                        [ -w "${'$'}qDir/iosched/write_expire" ] && echo 5000 > "${'$'}qDir/iosched/write_expire" 2>/dev/null || true
-                        [ -w "${'$'}qDir/iosched/writes_starved" ] && echo 16 > "${'$'}qDir/iosched/writes_starved" 2>/dev/null || true
-                        [ -w "${'$'}qDir/iosched/fifo_batch" ] && echo 32 > "${'$'}qDir/iosched/fifo_batch" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/write_expire" ] && echo $IOSCHED_WRITE_EXPIRE_MS > "${'$'}qDir/iosched/write_expire" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/writes_starved" ] && echo $IOSCHED_WRITES_STARVED > "${'$'}qDir/iosched/writes_starved" 2>/dev/null || true
+                        [ -w "${'$'}qDir/iosched/fifo_batch" ] && echo $IOSCHED_FIFO_BATCH > "${'$'}qDir/iosched/fifo_batch" 2>/dev/null || true
                         [ -w "${'$'}qDir/iosched/front_merges" ] && echo 1 > "${'$'}qDir/iosched/front_merges" 2>/dev/null || true
                     fi
                 fi
