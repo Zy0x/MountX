@@ -95,9 +95,13 @@ class MountXApp : Application() {
                 prefsWarm.await()
                 // Initialize universal toolchain (/dev/mountx_bin) in RAM
                 runCatching { app.mountx.root.ToolchainManager.setupToolchain(applicationInfo.nativeLibraryDir) }
+                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "Toolchain warm-up failed: ${it.message}") }
                 // Pre-cache root solution so dashboard doesn't wait
                 runCatching { RootDetector.getRootAndModuleInfo(forceRefresh = false) }
-            } catch (_: Exception) {}
+                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "RootDetector warm-up failed: ${it.message}") }
+            } catch (e: Exception) {
+                app.mountx.util.AppLogger.warn("MountXApp", "Startup warm-up error: ${e.message}")
+            }
         }
 
         // Start passive event-driven watchdog daemon and system sync monitor
@@ -109,7 +113,9 @@ class MountXApp : Application() {
             try {
                 ModuleManager.checkAndSyncModuleSilently(this@MountXApp)
                 mountNotificationManager.syncActiveMountNotification()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                app.mountx.util.AppLogger.warn("MountXApp", "Background module sync skipped: ${e.message}")
+            }
         }
     }
 }

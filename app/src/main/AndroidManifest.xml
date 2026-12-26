@@ -23,6 +23,12 @@
     <!-- Notifications (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Signature-scoped permission so third-party apps cannot trigger MountActionReceiver broadcasts -->
+    <permission
+        android:name="app.mountx.permission.INTERNAL_BROADCAST"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="app.mountx.permission.INTERNAL_BROADCAST" />
+
     <!-- Wake lock for background operations -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -102,6 +108,7 @@
         <!-- Mount Action & Root Notification Sync Receiver -->
         <receiver
             android:name=".service.MountActionReceiver"
+            android:permission="app.mountx.permission.INTERNAL_BROADCAST"
             android:exported="true">
             <intent-filter>
                 <action android:name="app.mountx.ACTION_SYNC_NOTIFICATION" />

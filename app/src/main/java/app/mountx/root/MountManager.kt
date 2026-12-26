@@ -724,7 +724,7 @@ __MX_ZC__
          * and prefers busybox losetup to bypass Toybox's 64-char path limitation.
          */
         suspend fun attachLoopDevice(containerPath: String): String {
-            RootShell.exec("chmod 777 \"$containerPath\" 2>/dev/null")
+            RootShell.exec("chmod 600 \"$containerPath\" 2>/dev/null")
             // 1. Check sysfs backing_file first (Android kernel truncates lo_file_name in losetup -a to 64 chars)
             val sysfsCheck = RootShell.execForOutput(
                 "grep -s -l \"$containerPath\" /sys/block/loop*/loop/backing_file 2>/dev/null | head -n 1"

@@ -23,10 +23,24 @@ elif [ -f /data/adb/apd ]; then
 fi
 
 if [ -n "${SE_TOOL}" ]; then
-    ${SE_TOOL} "allow vold { sdcard_type fuse unlabeled } dir *" 2>/dev/null
-    ${SE_TOOL} "allow vold { sdcard_type fuse unlabeled } file *" 2>/dev/null
-    ${SE_TOOL} "allow { untrusted_app untrusted_app_all } { sdcard_type fuse media_rw_data_file unlabeled } dir { ioctl read write create getattr setattr lock rename open watch watch_reads add_name remove_name reparent search rmdir }" 2>/dev/null
-    ${SE_TOOL} "allow { untrusted_app untrusted_app_all } { sdcard_type fuse media_rw_data_file unlabeled } file { ioctl read write create getattr setattr lock append map unlink rename open watch watch_reads }" 2>/dev/null
+    for _se_src in untrusted_app untrusted_app_all priv_app; do
+        ${SE_TOOL} "allow ${_se_src} media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }" </dev/null >/dev/null 2>&1 || true
+        ${SE_TOOL} "allow ${_se_src} media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map execute execute_no_trans }" </dev/null >/dev/null 2>&1 || true
+    done
+    for _se_src in platform_app system_app; do
+        ${SE_TOOL} "allow ${_se_src} media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }" </dev/null >/dev/null 2>&1 || true
+        ${SE_TOOL} "allow ${_se_src} media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map }" </dev/null >/dev/null 2>&1 || true
+    done
+    for _se_src in untrusted_app untrusted_app_all; do
+        for _se_tgt in sdcardfs fuse; do
+            ${SE_TOOL} "allow ${_se_src} ${_se_tgt} dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }" </dev/null >/dev/null 2>&1 || true
+            ${SE_TOOL} "allow ${_se_src} ${_se_tgt} file { getattr read write create unlink setattr open append ioctl lock rename map }" </dev/null >/dev/null 2>&1 || true
+        done
+    done
+    for _se_tgt in media_rw_data_file sdcardfs fuse; do
+        ${SE_TOOL} "allow vold ${_se_tgt} dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename mounton }" </dev/null >/dev/null 2>&1 || true
+        ${SE_TOOL} "allow vold ${_se_tgt} file { getattr read write create unlink setattr open append ioctl lock rename }" </dev/null >/dev/null 2>&1 || true
+    done
 fi
 
 CONFIG_FILE="${MODDIR}/config.conf"
@@ -149,8 +163,12 @@ if ! _pfs_is_mounted "${SD_BASE}"; then
     if [ -z "${detected_fs}" ] || [ "${detected_fs}" = "auto" ]; then
         detected_fs=$(blkid "${SD_BLOCK}" 2>/dev/null | sed -n 's/.*TYPE="\([^"]*\)".*/\1/p')
     fi
-    SD_CTX="context=u:object_r:sdcardfs:s0"
-    if ! grep -q sdcardfs /proc/filesystems 2>/dev/null; then
+    _pfs_sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+    if [ "${_pfs_sdk:-30}" -ge 30 ] 2>/dev/null; then
+        SD_CTX="defcontext=u:object_r:media_rw_data_file:s0"
+    elif grep -q sdcardfs /proc/filesystems 2>/dev/null; then
+        SD_CTX="context=u:object_r:sdcardfs:s0"
+    else
         SD_CTX="context=u:object_r:fuse:s0"
     fi
 
@@ -158,9 +176,10 @@ if ! _pfs_is_mounted "${SD_BASE}"; then
         f2fs)
             mount -t f2fs -o rw,noatime,nodiratime,${SD_CTX},nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive,fsync_mode=nobarrier "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || \
             mount -t f2fs -o rw,noatime,nodiratime,${SD_CTX},nodiscard,inline_data,inline_dentry,flush_merge "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || \
+            mount -t f2fs -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || \
             mount -t f2fs -o rw,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null
             ;;
-        ext4) mount -t ext4 -o rw,noatime,nodiratime,${SD_CTX} "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || mount -t ext4 -o rw,noatime,nodiratime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null ;;
+        ext4) mount -t ext4 -o rw,noatime,nodiratime,${SD_CTX} "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || mount -t ext4 -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0 "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || mount -t ext4 -o rw,noatime,nodiratime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null ;;
         exfat|vfat) mount -t "${detected_fs}" -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null ;;
         *) mount "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null ;;
     esac

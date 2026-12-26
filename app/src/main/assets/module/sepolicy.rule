@@ -1,0 +1,24 @@
+allow untrusted_app media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map execute execute_no_trans }
+allow untrusted_app_all media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app_all media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map execute execute_no_trans }
+allow priv_app media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow priv_app media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map execute execute_no_trans }
+allow platform_app media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow platform_app media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow system_app media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow system_app media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow untrusted_app sdcardfs dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app sdcardfs file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow untrusted_app_all sdcardfs dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app_all sdcardfs file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow untrusted_app fuse dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app fuse file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow untrusted_app_all fuse dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename }
+allow untrusted_app_all fuse file { getattr read write create unlink setattr open append ioctl lock rename map }
+allow vold media_rw_data_file dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename mounton }
+allow vold media_rw_data_file file { getattr read write create unlink setattr open append ioctl lock rename }
+allow vold sdcardfs dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename mounton }
+allow vold sdcardfs file { getattr read write create unlink setattr open append ioctl lock rename }
+allow vold fuse dir { search getattr read write add_name remove_name create rmdir setattr open ioctl lock rename mounton }
+allow vold fuse file { getattr read write create unlink setattr open append ioctl lock rename }

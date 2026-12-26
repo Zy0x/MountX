@@ -65,7 +65,7 @@ fun ModuleInstallDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
-                .fillMaxWidth(0.92f)
+                .fillMaxWidth(app.mountx.ui.theme.LocalMountXAdaptive.current.dialogWidthFraction)
                 .padding(vertical = 24.dp)
         ) {
             Column(
@@ -216,7 +216,7 @@ fun ModuleInstallDialog(
                                 containerColor = adaptiveEmerald(),
                                 contentColor = if (isDark) Color.Black else Color.White
                             ),
-                            modifier = Modifier.fillMaxWidth().height(36.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             if (isOperating) {
                                 CircularProgressIndicator(
@@ -293,7 +293,7 @@ fun ModuleInstallDialog(
                             },
                             enabled = !isOperating,
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth().height(36.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FolderZip,

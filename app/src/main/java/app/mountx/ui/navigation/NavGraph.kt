@@ -329,7 +329,8 @@ fun MainTabsScreen(
                     val settingsVm = hiltViewModel<SettingsViewModel>()
                     SettingsScreen(
                         viewModel = settingsVm,
-                        onNavigateToAbout = onNavigateToAbout
+                        onNavigateToAbout = onNavigateToAbout,
+                        onNavigateToBackup = onNavigateToBackup
                     )
                 }
             }

@@ -70,7 +70,7 @@ fun MigrationConfirmDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
+                .fillMaxWidth(app.mountx.ui.theme.LocalMountXAdaptive.current.dialogWidthFraction)
                 .padding(vertical = 24.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,

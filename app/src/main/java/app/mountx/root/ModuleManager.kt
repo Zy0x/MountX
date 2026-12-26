@@ -114,16 +114,31 @@ object ModuleManager {
                     [ -n "${'$'}_old_pid" ] && kill -9 "${'$'}_old_pid" 2>/dev/null || true
                     rm -f /dev/.mountx_service.pid 2>/dev/null || true
                 fi
-                pkill -f "$MODULE_DIR/service.sh" 2>/dev/null || true
-                pkill -f "$ALT_MODULE_DIR/service.sh" 2>/dev/null || true
-                pkill -f "mount_watchdog" 2>/dev/null || true
+                for _sp in ${'$'}(pgrep -f "$MODULE_DIR/service.sh" 2>/dev/null) ${'$'}(pgrep -f "$ALT_MODULE_DIR/service.sh" 2>/dev/null); do
+                    case "${'$'}_sp" in ""|"${'$'}${'$'}"|"${'$'}PPID") continue ;; esac
+                    kill -9 "${'$'}_sp" 2>/dev/null || true
+                done
 
                 cp -rf $stagingPath/* $MODULE_DIR/
 
-                # 2. Restore preserved user configuration
-                [ -f /data/local/tmp/mountx_cfg.bak ] && { cp -f /data/local/tmp/mountx_cfg.bak "$MODULE_DIR/config.conf"; rm -f /data/local/tmp/mountx_cfg.bak; } || true
+                # 2. Restore preserved user configuration, or populate active/detected external partition on fresh install
+                _had_cfg=0
+                if [ -f /data/local/tmp/mountx_cfg.bak ]; then
+                    cp -f /data/local/tmp/mountx_cfg.bak "$MODULE_DIR/config.conf"
+                    rm -f /data/local/tmp/mountx_cfg.bak
+                    _had_cfg=1
+                fi
                 [ -f /data/local/tmp/mountx_game.bak ] && { cp -f /data/local/tmp/mountx_game.bak "$MODULE_DIR/gamelist.conf"; rm -f /data/local/tmp/mountx_game.bak; } || true
                 [ -f /data/local/tmp/mountx_mp.bak ] && { cp -f /data/local/tmp/mountx_mp.bak "$MODULE_DIR/mountpoints.conf"; rm -f /data/local/tmp/mountx_mp.bak; } || true
+
+                if [ "${'$'}_had_cfg" -eq 0 ] && [ -f "$MODULE_DIR/config.conf" ]; then
+                    _act_dev=${'$'}(awk '$2 == "/data/sdext2" { print $1; exit }' /proc/mounts 2>/dev/null)
+                    if [ -n "${'$'}_act_dev" ] && [ -b "${'$'}_act_dev" ]; then
+                        _act_fs=${'$'}(awk '$2 == "/data/sdext2" { print $3; exit }' /proc/mounts 2>/dev/null)
+                        sed -i "s|^SD_BLOCK=.*|SD_BLOCK=${'$'}_act_dev|" "$MODULE_DIR/config.conf" 2>/dev/null || true
+                        [ -n "${'$'}_act_fs" ] && sed -i "s|^FS_TYPE=.*|FS_TYPE=${'$'}_act_fs|" "$MODULE_DIR/config.conf" 2>/dev/null || true
+                    fi
+                fi
 
                 # 3. Zero-Residue Policy: Purge installation-only files and legacy artifacts
                 rm -rf $MODULE_DIR/META-INF $MODULE_DIR/webroot 2>/dev/null || true
@@ -134,7 +149,7 @@ object ModuleManager {
 
                 rm -f $MODULE_DIR/disable $MODULE_DIR/remove
                 chmod -R 755 $MODULE_DIR
-                chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png $MODULE_DIR/action_icon.png 2>/dev/null || true
+                chmod 644 $MODULE_DIR/module.prop $MODULE_DIR/config.conf $MODULE_DIR/banner.png $MODULE_DIR/action_icon.png $MODULE_DIR/sepolicy.rule 2>/dev/null || true
                 chmod 755 $MODULE_DIR/service.sh $MODULE_DIR/uninstall.sh $MODULE_DIR/post-fs-data.sh $MODULE_DIR/action.sh 2>/dev/null || true
                 if [ -d "$MODULE_DIR/bin" ]; then
                     chmod -R 755 "$MODULE_DIR/bin" 2>/dev/null || true
@@ -148,12 +163,15 @@ object ModuleManager {
                         ln -sf "/system/bin/make_f2fs" "$MODULE_DIR/bin/mkfs.f2fs" 2>/dev/null || true
                     fi
                 fi
-                chcon -R u:object_r:magisk_file:s0 $MODULE_DIR 2>/dev/null || true
+                chcon -R u:object_r:magisk_file:s0 $MODULE_DIR 2>/dev/null || chcon -R u:object_r:adb_data_file:s0 $MODULE_DIR 2>/dev/null || true
 
-                # 4. Zero-Reboot Live Daemon Relaunch:
-                # Spawn the new service.sh immediately in background with zero reboot required
+                # 4. Zero-Reboot Live Daemon Relaunch (detached stdin/stdout/stderr so libsu returns immediately)
                 if [ -f "$MODULE_DIR/service.sh" ]; then
-                    nohup /system/bin/sh "$MODULE_DIR/service.sh" >/dev/null 2>&1 &
+                    if command -v setsid >/dev/null 2>&1; then
+                        setsid /system/bin/sh "$MODULE_DIR/service.sh" </dev/null >/dev/null 2>&1 &
+                    else
+                        nohup /system/bin/sh "$MODULE_DIR/service.sh" </dev/null >/dev/null 2>&1 &
+                    fi
                 fi
             """.trimIndent()
 
@@ -164,17 +182,17 @@ object ModuleManager {
                 throw IllegalStateException(context.getString(app.mountx.R.string.module_err_copy_files, res.stderr.joinToString(" ")))
             }
 
-            // Also execute Magisk / KSU CLI if available for registry sync
+            // Also execute Magisk / KSU / APatch CLI if available for registry sync
             val rootInfo = RootDetector.getRootAndModuleInfo(forceRefresh = true)
             when (rootInfo.rootSolution) {
                 RootSolution.MAGISK -> {
                     RootShell.exec("magisk --post-fs-data 2>/dev/null || true")
                 }
                 RootSolution.KERNELSU -> {
-                    RootShell.exec("ksud module enable MountX 2>/dev/null || true")
+                    RootShell.exec("KSUD_BIN=${'$'}(command -v ksud 2>/dev/null || ([ -x /data/adb/ksud ] && echo /data/adb/ksud) || ([ -x /data/adb/ksu/bin/ksud ] && echo /data/adb/ksu/bin/ksud)); [ -n \"${'$'}KSUD_BIN\" ] && \"${'$'}KSUD_BIN\" module enable MountX 2>/dev/null || true")
                 }
                 RootSolution.APATCH -> {
-                    RootShell.exec("apd module enable MountX 2>/dev/null || true")
+                    RootShell.exec("APD_BIN=${'$'}(command -v apd 2>/dev/null || ([ -x /data/adb/apd ] && echo /data/adb/apd)); [ -n \"${'$'}APD_BIN\" ] && \"${'$'}APD_BIN\" module enable MountX 2>/dev/null || true")
                 }
                 else -> {}
             }
@@ -245,6 +263,7 @@ object ModuleManager {
                 RootShell.exists("$MODULE_DIR/bin/busybox") &&
                 RootShell.exists("$MODULE_DIR/post-fs-data.sh") &&
                 RootShell.exists("$MODULE_DIR/service.sh") &&
+                RootShell.exists("$MODULE_DIR/sepolicy.rule") &&
                 RootShell.exists("$MODULE_DIR/action.sh") &&
                 RootShell.exists("$MODULE_DIR/uninstall.sh") &&
                 RootShell.exists("$MODULE_DIR/banner.png") &&
@@ -261,7 +280,7 @@ object ModuleManager {
             }
 
             // Sync script and visual asset edits even without versionCode bump, but NEVER downgrade a newer flashed module.
-            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "action.sh", "uninstall.sh", "banner.png", "action_icon.png")
+            val trackedScripts = listOf("service.sh", "post-fs-data.sh", "sepolicy.rule", "action.sh", "uninstall.sh", "banner.png", "action_icon.png")
             val bundledBytes = if (installedVersionCode <= currentVersionCode) {
                 trackedScripts.associateWith { script ->
                     runCatching {
@@ -322,7 +341,7 @@ object ModuleManager {
             } else if (!isDaemonRunning && !isModuleDisabled()) {
                 // Daemon died or was killed - revive it cleanly with live reload
                 AppLogger.info(TAG, "Reviving dormant root watchdog daemon...")
-                RootShell.exec("nohup /system/bin/sh \"$MODULE_DIR/service.sh\" >/dev/null 2>&1 &")
+                RootShell.exec("(command -v setsid >/dev/null 2>&1 && setsid /system/bin/sh \"$MODULE_DIR/service.sh\" </dev/null >/dev/null 2>&1 &) || nohup /system/bin/sh \"$MODULE_DIR/service.sh\" </dev/null >/dev/null 2>&1 &")
                 true
             } else {
                 hasInstallerResidue

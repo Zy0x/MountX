@@ -522,7 +522,7 @@ fun AddAppPicker(
                             colors = ButtonDefaults.buttonColors(containerColor = crimsonColor),
                             shape = RoundedCornerShape(7.dp),
                             modifier = Modifier
-                                .height(34.dp)
+                                .heightIn(min = 44.dp)
                                 .defaultMinSize(minWidth = 72.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                         ) {
@@ -1118,7 +1118,7 @@ private fun ConfigureAppView(
             onClick = onConfirm,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp),
+                .heightIn(min = 44.dp),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFF4F46E5),
@@ -1511,7 +1511,7 @@ private fun ManualAppView(
             enabled = isConfirmedEnabled,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
+                .heightIn(min = 44.dp),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFF4F46E5),

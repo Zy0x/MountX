@@ -785,7 +785,6 @@ class AppRepository @Inject constructor(
         RootShell.rootExecutionMutex.withLock {
             runCatching {
                 val pkg = game.packageName
-                mountManager.forceStopApp(pkg)
                 AppLogger.info("Games", "Direct-mounting ${game.displayName} ($pkg) to $targetBase")
 
                 val currentPoints = game.mountPoints
@@ -801,25 +800,23 @@ class AppRepository @Inject constructor(
 
                 val updatedGame = game.copy(
                     mountPoints = updatedPoints,
-                    mountStatus = MountStatus.MOUNTED,
                     isEnabled = true
                 )
-                gameDao.updateGame(updatedGame)
-                syncModuleGamelist()
-
+                // Validate and establish bind mounts BEFORE marking DB MOUNTED or writing mountpoints.conf
                 val mountResult = mountManager.mountGame(updatedGame, targetBase, onProgress = onProgress, autoCreateSource = true)
                 if (mountResult.isFailure) {
                     gameDao.updateMountStatus(pkg, MountStatus.ERROR)
                     throw mountResult.exceptionOrNull() ?: Exception("Direct mount failed")
                 }
 
+                gameDao.updateGame(updatedGame.copy(mountStatus = MountStatus.MOUNTED))
+                syncModuleGamelist()
+
                 app.mountx.root.AppPackageInspector.ensureApkHardlinkBackup(pkg, targetBase)
                 app.mountx.root.AppPackageInspector.applyReadOnlyApkProtection(updatedGame, targetBase)
-                gameDao.updateMountStatus(pkg, MountStatus.MOUNTED)
                 calculateDataSize(pkg, targetBase)
                 syncDiskCatalog(targetBase)
                 mountNotificationManager.syncActiveMountNotification()
-                mountManager.forceStopApp(pkg)
                 AppLogger.success("Games", "Direct mount successful for ${game.displayName}")
                 Unit
             }
@@ -1219,7 +1216,47 @@ class AppRepository @Inject constructor(
             diskCatalogManager.scanAllStorageForGames(sdBase, registered, installedApps)
         }
 
-    suspend fun importDiscoveredGame(game: DiscoveredGame, sdBase: String): Result<Unit> =
+    private val catalogAutoRestoreMutex = kotlinx.coroutines.sync.Mutex()
+    private val autoRestoredCatalogPackages = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Automatically imports, UID/GID-reconciles, and mounts apps present in `.mountx/catalog.json`
+     * that are already installed on this ROM and not yet registered in Room DB, enabling effortless
+     * ROM-to-ROM migration.
+     */
+    suspend fun autoRestoreCatalogAppsIfNeeded(
+        context: Context,
+        sdBase: String,
+        installedAppsMap: Map<String, String>? = null
+    ): Int = withContext(Dispatchers.IO) {
+        if (!RootShell.exists(sdBase)) return@withContext 0
+        catalogAutoRestoreMutex.withLock {
+            val installedMap = installedAppsMap ?: getInstalledApps(context).associate { it.packageName to it.displayName }
+            val discovered = scanMicroSdGames(sdBase, installedMap)
+            val candidates = discovered.filter { g ->
+                !g.isAlreadyRegistered &&
+                    g.source == app.mountx.data.catalog.DiscoverySource.CATALOG_ENTRY &&
+                    g.isInstalledOnDevice &&
+                    g.isEnabledInCatalog &&
+                    (g.hasDataOnSd || g.hasObbOnSd) &&
+                    !autoRestoredCatalogPackages.contains(g.packageName)
+            }
+            if (candidates.isEmpty()) return@withContext 0
+            var restoredCount = 0
+            for (g in candidates) {
+                autoRestoredCatalogPackages.add(g.packageName)
+                val res = importDiscoveredGame(g, sdBase, autoMountIfInstalled = true)
+                if (res.isSuccess) restoredCount++
+            }
+            restoredCount
+        }
+    }
+
+    suspend fun importDiscoveredGame(
+        game: DiscoveredGame,
+        sdBase: String,
+        autoMountIfInstalled: Boolean = true
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val realSize = if (game.sizeBytes > 0L) game.sizeBytes else calculateDataSize(game.packageName, sdBase)
@@ -1255,21 +1292,30 @@ class AppRepository @Inject constructor(
                     preferredDiskUuid = preferredUuid
                 )
                 gameDao.insertGame(entry)
-                // Reconcile dynamic UID/GID and SELinux
-                mountManager.forceStopApp(game.packageName)
+                // Reconcile dynamic UID/GID and SELinux for this ROM (single force-stop only when needed)
+                val willAutoMount = autoMountIfInstalled && game.isInstalledOnDevice
+                if (!willAutoMount && game.isInstalledOnDevice) {
+                    mountManager.forceStopApp(game.packageName)
+                }
                 diskCatalogManager.reconcileGame(sdBase, entry)
-                mountManager.forceStopApp(game.packageName)
+                if (willAutoMount) {
+                    val mountRes = mountManager.mountGame(entry, sdBase)
+                    if (mountRes.isSuccess) {
+                        gameDao.updateMountStatus(entry.packageName, MountStatus.MOUNTED)
+                    }
+                }
                 syncModuleGamelist()
                 syncDiskCatalog(sdBase)
+                mountNotificationManager.syncActiveMountNotification()
                 AppLogger.success("Games", "Imported & reconciled portable game: ${game.displayName} (${game.packageName}), size: $realSize bytes, uuid: $preferredUuid")
             }
         }
 
     suspend fun reconcileApp(entry: GameEntry, sdBase: String = "/data/sdext2") = withContext(Dispatchers.IO) {
-        mountManager.forceStopApp(entry.packageName)
-        val res = diskCatalogManager.reconcileGame(sdBase, entry)
-        mountManager.forceStopApp(entry.packageName)
-        res
+        if (entry.mountStatus == MountStatus.MOUNTED) {
+            mountManager.forceStopApp(entry.packageName)
+        }
+        diskCatalogManager.reconcileGame(sdBase, entry)
     }
 
     suspend fun restructureGame(
@@ -1442,7 +1488,7 @@ class AppRepository @Inject constructor(
                 val p = mp.sourcePath
                 val idx = p.indexOf("/Android/")
                 if (idx > 0) {
-                    bases.add(p.substring(0, idx).trimEnd('/'))
+                    bases.add(p.substring(0, idx).trimEnd('/').removeSuffix("/MountX"))
                 } else {
                     val parent = java.io.File(p).parentFile?.parentFile?.parent
                     if (!parent.isNullOrBlank()) bases.add(parent.trimEnd('/'))
@@ -1756,8 +1802,10 @@ class AppRepository @Inject constructor(
                     distinctCustom
                 )
 
-                allTargets.add(internalData)
-                allTargets.add(internalObb)
+                val isDataMounted = activeMounts.contains(internalData.trimEnd('/'))
+                val isObbMounted = activeMounts.contains(internalObb.trimEnd('/'))
+                if (!isDataMounted) allTargets.add(internalData)
+                if (!isObbMounted) allTargets.add(internalObb)
                 allTargets.addAll(distinctExtData)
                 allTargets.addAll(distinctExtObb)
                 allTargets.addAll(distinctExtMedia)
@@ -2793,6 +2841,106 @@ class AppRepository @Inject constructor(
             Result.failure(e)
         }
     }
+
+    suspend fun listRomMigrationSnapshots(
+        sdBase: String
+    ): List<app.mountx.data.catalog.RomMigrationSnapshot> =
+        diskCatalogManager.listRomMigrationSnapshots(sdBase)
+
+    suspend fun backupGameRomSnapshot(
+        game: GameEntry,
+        sdBase: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<app.mountx.data.catalog.RomMigrationSnapshot> =
+        diskCatalogManager.backupGameRomSnapshot(sdBase, game, onProgress)
+
+    suspend fun backupAllGamesRomSnapshot(
+        sdBase: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<Pair<Int, List<String>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val games = gameDao.getAllGamesSync().filter { it.isEnabled }
+            var successCount = 0
+            val errors = mutableListOf<String>()
+            for ((index, game) in games.withIndex()) {
+                val label = game.displayName.ifBlank { game.packageName }
+                onProgress("[${index + 1}/${games.size}] $label...")
+                val res = diskCatalogManager.backupGameRomSnapshot(sdBase, game, onProgress)
+                if (res.isSuccess) {
+                    successCount++
+                } else {
+                    val errMsg = res.exceptionOrNull()?.message ?: "Unknown error"
+                    errors.add("$label: $errMsg")
+                    AppLogger.warn("RomMigration", "Backup skipped/failed for ${game.packageName}: $errMsg")
+                }
+            }
+            syncModuleGamelist()
+            syncDiskCatalog(sdBase)
+            successCount to errors
+        }
+    }
+
+    suspend fun restoreGameRomSnapshot(
+        snapshot: app.mountx.data.catalog.RomMigrationSnapshot,
+        sdBase: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val restoredEntry = diskCatalogManager.restoreGameRomSnapshot(sdBase, snapshot, onProgress).getOrThrow()
+            val existing = gameDao.getGameByPackage(snapshot.packageName)
+            val finalEntry = if (existing != null) {
+                existing.copy(
+                    displayName = restoredEntry.displayName.ifBlank { existing.displayName },
+                    isEnabled = true,
+                    mountPoints = if (snapshot.mountPoints.isNotEmpty()) snapshot.mountPoints else existing.mountPoints
+                )
+            } else {
+                restoredEntry
+            }
+            gameDao.insertGame(finalEntry)
+            diskCatalogManager.reconcileGame(sdBase, finalEntry)
+
+            val hasSdTargets = finalEntry.mountPoints.any { it.enabled } ||
+                RootShell.exists("$sdBase/MountX/Android/data/${finalEntry.packageName}") ||
+                RootShell.exists("$sdBase/Android/data/${finalEntry.packageName}")
+            if (hasSdTargets) {
+                onProgress("Bind-mounting SD storage for ${finalEntry.displayName}...")
+                mountGame(finalEntry, sdBase).getOrThrow()
+            }
+            syncModuleGamelist()
+            syncDiskCatalog(sdBase)
+            AppLogger.success("RomMigration", "Restored ${finalEntry.displayName} (${finalEntry.packageName})")
+        }
+    }
+
+    suspend fun restoreAllGamesRomSnapshot(
+        sdBase: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<Pair<Int, List<String>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val snapshots = diskCatalogManager.listRomMigrationSnapshots(sdBase)
+            var successCount = 0
+            val errors = mutableListOf<String>()
+            for ((index, snap) in snapshots.withIndex()) {
+                val label = snap.displayName.ifBlank { snap.packageName }
+                onProgress("[${index + 1}/${snapshots.size}] $label...")
+                val res = restoreGameRomSnapshot(snap, sdBase, onProgress)
+                if (res.isSuccess) {
+                    successCount++
+                } else {
+                    val errMsg = res.exceptionOrNull()?.message ?: "Unknown error"
+                    errors.add("$label: $errMsg")
+                    AppLogger.warn("RomMigration", "Restore failed for ${snap.packageName}: $errMsg")
+                }
+            }
+            successCount to errors
+        }
+    }
+
+    suspend fun deleteRomMigrationSnapshot(
+        sdBase: String,
+        packageName: String
+    ): Result<Unit> = diskCatalogManager.deleteRomMigrationSnapshot(sdBase, packageName)
 }
 
 data class CandidateSubItem(

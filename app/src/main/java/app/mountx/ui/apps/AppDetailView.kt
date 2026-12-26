@@ -4466,7 +4466,7 @@ private fun CategoryInspectorBottomSheet(
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp),
+                                .heightIn(min = 44.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp)
                         ) {
                             Icon(
@@ -4494,7 +4494,7 @@ private fun CategoryInspectorBottomSheet(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = unmountTextColor),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp),
+                                .heightIn(min = 44.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(
@@ -6821,7 +6821,7 @@ private fun MoveSuccessStepContent(
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .heightIn(min = 44.dp)
         ) {
             Text(
                 text = stringResource(R.string.manage_btn_done),

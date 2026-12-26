@@ -949,7 +949,7 @@ _mx_pm_install_apk_dir() {
         [ -f "${_apk}" ] && _total_apks=$((_total_apks + 1))
     done
     [ "${_total_apks}" -eq 0 ] && return 1
-    _sid=$(pm install-create -r -d 2>/dev/null | sed -n 's/.*\[\([0-9][0-9]*\)\].*/\1/p' | head -n 1)
+    _sid=$(pm install-create -r -d </dev/null 2>/dev/null | sed -n 's/.*\[\([0-9][0-9]*\)\].*/\1/p' | head -n 1)
     if [ -n "${_sid}" ]; then
         _ok=1
         for _apk in "${_apk_dir}/base.apk" "${_apk_dir}"/*.apk; do
@@ -965,21 +965,21 @@ _mx_pm_install_apk_dir() {
             fi
             local _bname
             _bname=$(basename "${_apk}")
-            if ! pm install-write -S "${_sz}" "${_sid}" "${_idx}_${_bname}" "${_apk}" >/dev/null 2>&1; then
+            if ! pm install-write -S "${_sz}" "${_sid}" "${_idx}_${_bname}" "${_apk}" </dev/null >/dev/null 2>&1; then
                 _ok=0
                 break
             fi
             _idx=$((_idx + 1))
         done
         if [ "${_ok}" -eq 1 ]; then
-            if pm install-commit "${_sid}" >/dev/null 2>&1; then
+            if pm install-commit "${_sid}" </dev/null >/dev/null 2>&1; then
                 return 0
             fi
         fi
-        pm install-abandon "${_sid}" >/dev/null 2>&1 || true
+        pm install-abandon "${_sid}" </dev/null >/dev/null 2>&1 || true
     fi
     if [ "${_total_apks}" -eq 1 ]; then
-        pm install -r -d "${_apk_dir}/base.apk" >/dev/null 2>&1 && return 0
+        pm install -r -d "${_apk_dir}/base.apk" </dev/null >/dev/null 2>&1 && return 0
     fi
     return 1
 }
@@ -1100,9 +1100,15 @@ mount_sd() {
             fi
 
             # Determine application-friendly SELinux mount context (bypasses 'unlabeled' denial)
-            local sd_ctx="context=u:object_r:sdcardfs:s0"
-            if ! grep -q sdcardfs /proc/filesystems 2>/dev/null; then
-                sd_ctx="context=u:object_r:fuse:s0"
+            local _mx_sdk
+            _mx_sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+            local sd_ctx="defcontext=u:object_r:media_rw_data_file:s0"
+            if [ "${_mx_sdk:-30}" -lt 30 ] 2>/dev/null; then
+                if grep -q sdcardfs /proc/filesystems 2>/dev/null; then
+                    sd_ctx="context=u:object_r:sdcardfs:s0"
+                else
+                    sd_ctx="context=u:object_r:fuse:s0"
+                fi
             fi
 
             # Build optimized mount options per filesystem
@@ -1133,6 +1139,10 @@ mount_sd() {
                     mounted=1; log_info "SD mounted: ${SD_BLOCK} → ${SD_BASE} (${detected_fs})"
                 elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
                     mounted=1; log_info "SD mounted (f2fs nodiscard fallback): ${SD_BLOCK} → ${SD_BASE}"
+                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (f2fs defcontext fallback): ${SD_BLOCK} → ${SD_BASE}"
+                elif [ "${detected_fs}" = "ext4" ] && mount -t ext4 -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (ext4 defcontext fallback): ${SD_BLOCK} → ${SD_BASE}"
                 elif mount -t "${detected_fs}" -o rw,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
                     mounted=1; log_info "SD mounted (simple opts): ${SD_BLOCK} → ${SD_BASE} (${detected_fs})"
                 elif [ "${detected_fs}" = "f2fs" ] || [ "${detected_fs}" = "ext4" ]; then
@@ -1261,12 +1271,12 @@ apply_io_tweaks() {
         [ -w "${queue_dir}/wbt_lat_usec" ] && echo "2000" > "${queue_dir}/wbt_lat_usec" 2>/dev/null
 
         if [ -d "${queue_dir}/iosched" ]; then
-            local _read_exp=10
-            [ "${READ_AHEAD_KB:-256}" -le 64 ] 2>/dev/null && _read_exp=8
+            local _read_exp=50
+            [ "${READ_AHEAD_KB:-256}" -le 64 ] 2>/dev/null && _read_exp=24
             [ -w "${queue_dir}/iosched/read_expire" ] && echo "${_read_exp}" > "${queue_dir}/iosched/read_expire" 2>/dev/null
-            [ -w "${queue_dir}/iosched/write_expire" ] && echo "5000" > "${queue_dir}/iosched/write_expire" 2>/dev/null
-            [ -w "${queue_dir}/iosched/writes_starved" ] && echo "16" > "${queue_dir}/iosched/writes_starved" 2>/dev/null
-            [ -w "${queue_dir}/iosched/fifo_batch" ] && echo "32" > "${queue_dir}/iosched/fifo_batch" 2>/dev/null
+            [ -w "${queue_dir}/iosched/write_expire" ] && echo "250" > "${queue_dir}/iosched/write_expire" 2>/dev/null
+            [ -w "${queue_dir}/iosched/writes_starved" ] && echo "2" > "${queue_dir}/iosched/writes_starved" 2>/dev/null
+            [ -w "${queue_dir}/iosched/fifo_batch" ] && echo "64" > "${queue_dir}/iosched/fifo_batch" 2>/dev/null
             [ -w "${queue_dir}/iosched/front_merges" ] && echo "1" > "${queue_dir}/iosched/front_merges" 2>/dev/null
         fi
     fi
@@ -1276,10 +1286,13 @@ apply_io_tweaks() {
         echo "${READ_AHEAD_KB}" > "/sys/class/block/${disk_name}/bdi/read_ahead_kb" 2>/dev/null
     fi
 
-    # Conditional F2FS directory/RAM tuning when external partition runs F2FS
+    # Conditional F2FS directory/RAM/IPU tuning when external partition runs F2FS
     local _fdir
     for _fdir in "/sys/fs/f2fs/${part_name}" /sys/fs/f2fs/${disk_name}*; do
         [ -d "${_fdir}" ] || continue
+        [ -w "${_fdir}/ipu_policy" ] && echo "0" > "${_fdir}/ipu_policy" 2>/dev/null
+        [ -w "${_fdir}/min_ipu_util" ] && echo "98" > "${_fdir}/min_ipu_util" 2>/dev/null
+        [ -w "${_fdir}/ra_nid_pages" ] && echo "64" > "${_fdir}/ra_nid_pages" 2>/dev/null
         [ -w "${_fdir}/ram_thresh" ] && echo "10" > "${_fdir}/ram_thresh" 2>/dev/null
         [ -w "${_fdir}/readdir_ra" ] && echo "1" > "${_fdir}/readdir_ra" 2>/dev/null
     done
@@ -1343,7 +1356,7 @@ apply_permissions() {
 
     # Fallback via pm list packages
     if [ -z "${app_uid}" ] || [ "${app_uid}" = "0" ]; then
-        app_uid=$(pm list packages -U --user "${user_id}" 2>/dev/null | grep -F "package:${pkg}" | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
+        app_uid=$(pm list packages -U --user "${user_id}" </dev/null 2>/dev/null | grep -F "package:${pkg}" | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
     fi
     [ -z "${app_uid}" ] && app_uid=10000
 
@@ -1732,9 +1745,15 @@ mount_disk_by_uuid() {
     log_info "  [UUID:${uuid}] Auto-mounting ${blk_dev} (fs=${fs_type:-unknown}) → ${mnt_point}"
     mkdir -p "${mnt_point}"
 
-    local sd_ctx="context=u:object_r:sdcardfs:s0"
-    if ! grep -q sdcardfs /proc/filesystems 2>/dev/null; then
-        sd_ctx="context=u:object_r:fuse:s0"
+    local _mx_sdk
+    _mx_sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+    local sd_ctx="defcontext=u:object_r:media_rw_data_file:s0"
+    if [ "${_mx_sdk:-30}" -lt 30 ] 2>/dev/null; then
+        if grep -q sdcardfs /proc/filesystems 2>/dev/null; then
+            sd_ctx="context=u:object_r:sdcardfs:s0"
+        else
+            sd_ctx="context=u:object_r:fuse:s0"
+        fi
     fi
 
     local mounted=0
@@ -1747,10 +1766,13 @@ mount_disk_by_uuid() {
         f2fs)
             mount -t f2fs -o rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive,fsync_mode=nobarrier "${blk_dev}" "${mnt_point}" 2>/dev/null || \
             mount -t f2fs -o rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t f2fs -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry "${blk_dev}" "${mnt_point}" 2>/dev/null || \
             mount -t f2fs -o rw,noatime "${blk_dev}" "${mnt_point}" 2>/dev/null && mounted=1
             ;;
         ext4)
-            mount -t ext4 -o rw,noatime,nodiratime,${sd_ctx},commit=60,delalloc "${blk_dev}" "${mnt_point}" 2>/dev/null || mount -t ext4 -o rw,noatime "${blk_dev}" "${mnt_point}" 2>/dev/null && mounted=1
+            mount -t ext4 -o rw,noatime,nodiratime,${sd_ctx},commit=60,delalloc "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t ext4 -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0 "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t ext4 -o rw,noatime "${blk_dev}" "${mnt_point}" 2>/dev/null && mounted=1
             ;;
         exfat)
             mount -t exfat -o rw,noatime,nodiratime,uid=1023,gid=1023,fmask=0000,dmask=0000,iocharset=utf8 "${blk_dev}" "${mnt_point}" 2>/dev/null && mounted=1
@@ -1786,8 +1808,8 @@ wait_for_framework() {
     local max_wait=30
     local elapsed=0
     while [ ${elapsed} -lt ${max_wait} ]; do
-        if service check activity 2>/dev/null | grep -q "found" && \
-           service check package 2>/dev/null | grep -q "found"; then
+        if service check activity </dev/null 2>/dev/null | grep -q "found" && \
+           service check package </dev/null 2>/dev/null | grep -q "found"; then
             return 0
         fi
         sleep 1
@@ -1801,9 +1823,9 @@ is_package_installed() {
     [ -z "${pkg}" ] && return 1
 
     # Check 1 (Authoritative): Package Manager Service when online
-    if service check package 2>/dev/null | grep -q "found"; then
+    if service check package </dev/null 2>/dev/null | grep -q "found"; then
         local _pm_apk
-        _pm_apk=$(pm path "${pkg}" 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
+        _pm_apk=$(pm path "${pkg}" </dev/null 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
         case "${_pm_apk}" in
             ""|*==deleted==*)
                 return 1
@@ -1843,7 +1865,7 @@ load_mountpoints() {
     local entries=0
     local _failed_pkgs=" "
     local _pms_online=0
-    service check package 2>/dev/null | grep -q "found" && _pms_online=1
+    service check package </dev/null 2>/dev/null | grep -q "found" && _pms_online=1
 
     # Pre-flight multi-mountpoint check:
     # 1) Defer packages whose required disk UUID is detached (prevents OBB bind+unmount thrashing).
@@ -1870,14 +1892,14 @@ load_mountpoints() {
             case "${_healed_pkgs}" in *" ${_p_pkg} "*) continue ;; esac
             _healed_pkgs="${_healed_pkgs}${_p_pkg} "
             local _live_check
-            _live_check=$(pm path "${_p_pkg}" 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
+            _live_check=$(pm path "${_p_pkg}" </dev/null 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
             if [ -z "${_live_check}" ] && [ -f "${_p_src}/base.apk" ] && [ -s "${_p_src}/base.apk" ]; then
-                if [ -d "/data/user/0/${_p_pkg}" ] || ls -d /data/app/*/"${_p_pkg}"* >/dev/null 2>&1 || pm list packages -u 2>/dev/null | grep -qxF "package:${_p_pkg}"; then
+                if [ -d "/data/user/0/${_p_pkg}" ] || ls -d /data/app/*/"${_p_pkg}"* >/dev/null 2>&1 || pm list packages -u </dev/null 2>/dev/null | grep -qxF "package:${_p_pkg}"; then
                     log_info "  [${_p_pkg}] Pre-flight Self-Healing Reconciler: re-registering detached package from ${_p_src}..."
                     if _mx_pm_install_apk_dir "${_p_src}"; then
                         local _new_uid
                         _new_uid=$(id -u "${_p_pkg}" 2>/dev/null)
-                        [ -z "${_new_uid}" ] && _new_uid=$(pm list packages -U 2>/dev/null | grep -F "package:${_p_pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
+                        [ -z "${_new_uid}" ] && _new_uid=$(pm list packages -U </dev/null 2>/dev/null | grep -F "package:${_p_pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
                         if [ -n "${_new_uid}" ]; then
                             [ -d "${SD_BASE}/MountX/data/${_p_pkg}" ] && chown -R "${_new_uid}:${_new_uid}" "${SD_BASE}/MountX/data/${_p_pkg}" 2>/dev/null && rm -f "${SD_BASE}/MountX/data/${_p_pkg}/.mountx_perms_ok" 2>/dev/null
                             [ -d "${SD_BASE}/MountX/cache/${_p_pkg}" ] && chown -R "${_new_uid}:${_new_uid}" "${SD_BASE}/MountX/cache/${_p_pkg}" 2>/dev/null && rm -f "${SD_BASE}/MountX/cache/${_p_pkg}/.mountx_perms_ok" 2>/dev/null
@@ -1928,7 +1950,7 @@ load_mountpoints() {
 
         # Dynamic APK hash path auto-resolution for APP_PACKAGE across Play Store updates
         if [ "${cat}" = "APP_PACKAGE" ] && [ -n "${pkg}" ]; then
-            live_apk_path=$(pm path "${pkg}" 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
+            live_apk_path=$(pm path "${pkg}" </dev/null 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
             if [ -n "${live_apk_path}" ]; then
                 live_apk_dir=$(dirname "${live_apk_path}")
                 if [ -n "${live_apk_dir}" ]; then
@@ -2285,7 +2307,7 @@ load_mountpoints() {
                 fi
                 mkdir -p "${dst}" 2>/dev/null
                 local app_uid=$(id -u "${pkg}" 2>/dev/null)
-                [ -z "${app_uid}" ] && app_uid=$(pm list packages -U 2>/dev/null | grep -F "package:${pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
+                [ -z "${app_uid}" ] && app_uid=$(pm list packages -U </dev/null 2>/dev/null | grep -F "package:${pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
                 [ -z "${app_uid}" ] && app_uid="${APP_UID}"
                 local _cache_hold="/dev/mountx_cache_hold_${pkg}"
                 local _held_cache=0
@@ -2404,7 +2426,7 @@ __MX_PRIV_Z__
             APP_PACKAGE)
                 # Dynamic APK target resolution (rejects ==deleted== or broken paths when PMS is online)
                 local real_apk_path
-                real_apk_path=$(pm path "${pkg}" 2>/dev/null | head -n 1 | sed 's/^package://')
+                real_apk_path=$(pm path "${pkg}" </dev/null 2>/dev/null | head -n 1 | sed 's/^package://')
                 if [ "${_pms_online:-0}" -eq 1 ]; then
                     case "${real_apk_path}" in
                         ""|*==deleted==*)
@@ -2505,7 +2527,7 @@ __MX_PRIV_Z__
                         mx_make_rprivate "${dst}/oat"
                     fi
                     auto_heal_apk_native_libs "${pkg}" "${dst}"
-                    pm unsuspend --user "${user_id}" "${pkg}" >/dev/null 2>&1 || pm unsuspend "${pkg}" >/dev/null 2>&1 || true
+                    pm unsuspend --user "${user_id}" "${pkg}" </dev/null >/dev/null 2>&1 || pm unsuspend "${pkg}" </dev/null >/dev/null 2>&1 || true
                     log_info "  [${pkg}] App package target ${dst} verified (RO/exec protected + RW oat)."
                     entries=$((entries + 1))
                     continue
@@ -2584,7 +2606,7 @@ __MX_PRIV_Z__
                         ' 2>/dev/null
                     fi
                 done
-                pm unsuspend --user "${user_id}" "${pkg}" >/dev/null 2>&1 || pm unsuspend "${pkg}" >/dev/null 2>&1 || true
+                pm unsuspend --user "${user_id}" "${pkg}" </dev/null >/dev/null 2>&1 || pm unsuspend "${pkg}" </dev/null >/dev/null 2>&1 || true
                 log_info "  [${pkg}] App package bind-mounted (RO/exec protected): ${src} -> ${dst}"
                 entries=$((entries + 1))
                 continue
@@ -2613,7 +2635,7 @@ __MX_PRIV_Z__
                 esac
                 mkdir -p "${dst}" 2>/dev/null
                 local app_uid=$(id -u "${pkg}" 2>/dev/null)
-                [ -z "${app_uid}" ] && app_uid=$(pm list packages -U 2>/dev/null | grep -F "package:${pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
+                [ -z "${app_uid}" ] && app_uid=$(pm list packages -U </dev/null 2>/dev/null | grep -F "package:${pkg} " | sed -n 's/.*uid:\([0-9]*\).*/\1/p' | head -n 1)
                 [ -z "${app_uid}" ] && app_uid="${APP_UID}"
                 if [ ! -f "${src}/.mountx_perms_ok" ] || [ "$(cat "${src}/.mountx_perms_ok" 2>/dev/null)" != "${app_uid}" ] || [ "$(stat -c '%u' "${src}" 2>/dev/null)" != "${app_uid}" ]; then
                     chown -R "${app_uid}:${app_uid}" "${src}" 2>/dev/null
@@ -2760,8 +2782,8 @@ __MX_CACHE_Z__
             *" ${_u_pkg}:${_u_uid} "*) continue ;;
         esac
         _unsusp_done="${_unsusp_done}${_u_pkg}:${_u_uid} "
-        if dumpsys package "${_u_pkg}" 2>/dev/null | grep -q 'suspended=true'; then
-            pm unsuspend --user "${_u_uid}" "${_u_pkg}" >/dev/null 2>&1 || pm unsuspend "${_u_pkg}" >/dev/null 2>&1 || true
+        if dumpsys package "${_u_pkg}" </dev/null 2>/dev/null | grep -q 'suspended=true'; then
+            pm unsuspend --user "${_u_uid}" "${_u_pkg}" </dev/null >/dev/null 2>&1 || pm unsuspend "${_u_pkg}" </dev/null >/dev/null 2>&1 || true
             log_info "  [${_u_pkg}] Auto-unsuspended package (user ${_u_uid}) after mount verification."
         fi
     done < "${MOUNTPOINTS_FILE}"
@@ -2936,12 +2958,25 @@ mount_watchdog() {
         _target_blk=$(_resolve_monitored_blk_dev)
         # Unmount all active bind targets derived from our monitored block device (deepest paths first, excluding SD_BASE)
         if [ -n "${_target_blk}" ]; then
-            local _rblk
+            local _rblk _sb_loops _lr _ld
             _rblk=$(readlink -f "${_target_blk}" 2>/dev/null || echo "${_target_blk}")
+            _sb_loops=" "
+            if [ -n "${SD_BASE%/}" ]; then
+                while IFS= read -r _lr; do
+                    case "${_lr}" in
+                        *"(${SD_BASE%/}/"*)
+                            _ld="${_lr%%:*}"
+                            [ -n "${_ld}" ] && _sb_loops="${_sb_loops}${_ld} "
+                            ;;
+                    esac
+                done <<__MX_UGB_LOOPS__
+$(losetup -a 2>/dev/null)
+__MX_UGB_LOOPS__
+            fi
             for _zp in 1 $(_mx_zygote_mnt_pids); do
                 [ "${_zp}" = "1" ] && _mf="/proc/1/mounts" || _mf="/proc/${_zp}/mounts"
                 [ -r "${_mf}" ] || continue
-                for _bnd in $(awk -v d1="${_rblk}" -v d2="${_target_blk}" -v sb="${SD_BASE%/}" '($1 == d1 || $1 == d2) && $2 != sb {print length($2), $2}' "${_mf}" 2>/dev/null | sort -rn -k1,1 | cut -d' ' -f2- | awk '!seen[$0]++'); do
+                for _bnd in $(awk -v d1="${_rblk}" -v d2="${_target_blk}" -v sb="${SD_BASE%/}" -v loops="${_sb_loops}" '($1 == d1 || $1 == d2 || (loops != " " && index(loops, " " $1 " ") > 0)) && $2 != sb {print length($2), $2}' "${_mf}" 2>/dev/null | sort -rn -k1,1 | cut -d' ' -f2- | awk '!seen[$0]++'); do
                     if [ "${_zp}" = "1" ]; then
                         umount "${_bnd}" 2>/dev/null || umount -l "${_bnd}" 2>/dev/null
                     else
@@ -2950,13 +2985,6 @@ mount_watchdog() {
                 done
             done
         fi
-        # Fallback cleanup for any remaining Android runtime paths
-        for _bnd in $(grep -E "(/data/media/[0-9]+/Android|/storage/emulated/[0-9]+/Android|/mnt/user/[0-9]+/emulated/[0-9]+/Android|/mnt/runtime/(default|read|write|full)/emulated/[0-9]+/Android)" /proc/mounts 2>/dev/null | cut -d' ' -f2 | sort -r | uniq); do
-            case "${_bnd}" in
-                */Android/data|*/Android/obb|*/Android/media) continue ;;
-            esac
-            umount -l "${_bnd}" 2>/dev/null
-        done
     }
 
     _mx_pkg_mounted_on_blk() {
@@ -3458,7 +3486,7 @@ __MX_DETACH__
                 local _rel=""
                 if [ "${_c}" = "APP_PACKAGE" ] && [ -n "${_p}" ]; then
                     local _live_apk _live_dir _probe_abi
-                    _live_apk=$(pm path "${_p}" 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
+                    _live_apk=$(pm path "${_p}" </dev/null 2>/dev/null | head -n 1 | sed -n 's/^package://p' | tr -d '\r')
                     case "${_live_apk}" in
                         /*==deleted==*|*/vmdl*) continue ;;
                         /*)
@@ -3482,7 +3510,7 @@ __MX_DETACH__
                             ;;
                         *)
                             # When PMS is online and has no pm path, skip APP_PACKAGE probe (avoid infinite watchdog loop)
-                            service check package 2>/dev/null | grep -q "found" && continue
+                            service check package </dev/null 2>/dev/null | grep -q "found" && continue
                             case "${_d}" in
                                 */lib/*|*/lib)
                                     _probe_abi="${_d##*/lib/}"
@@ -3556,8 +3584,8 @@ __MX_DETACH__
         # Self-heal any verified mounted app unexpectedly left suspended in launcher
         for _vp in ${_verified_pkgs}; do
             [ -z "${_vp}" ] && continue
-            if dumpsys package "${_vp}" 2>/dev/null | grep -q 'suspended=true'; then
-                pm unsuspend --user 0 "${_vp}" >/dev/null 2>&1 || pm unsuspend "${_vp}" >/dev/null 2>&1 || true
+            if dumpsys package "${_vp}" </dev/null 2>/dev/null | grep -q 'suspended=true'; then
+                pm unsuspend --user 0 "${_vp}" </dev/null >/dev/null 2>&1 || pm unsuspend "${_vp}" </dev/null >/dev/null 2>&1 || true
                 log_info "[Watchdog] Auto-unsuspended verified mounted app: ${_vp}"
             fi
         done
@@ -3703,9 +3731,9 @@ _mx_sync_version_state() {
     local _prop="${MODULE_DIR}/module.prop"
     [ -f "${_prop}" ] || return 0
     local _pkg=""
-    if pm path app.mountx >/dev/null 2>&1; then
+    if pm path app.mountx </dev/null >/dev/null 2>&1; then
         _pkg="app.mountx"
-    elif pm path app.mountx.debug >/dev/null 2>&1; then
+    elif pm path app.mountx.debug </dev/null >/dev/null 2>&1; then
         _pkg="app.mountx.debug"
     fi
     [ -z "${_pkg}" ] && return 0
@@ -3715,7 +3743,7 @@ _mx_sync_version_state() {
     _mod_vc=$(grep -E '^versionCode=' "${_prop}" 2>/dev/null | head -n 1 | cut -d= -f2 | tr -d ' \r\t\n')
     [ -z "${_mod_vc}" ] && return 0
 
-    _app_dump=$(dumpsys package "${_pkg}" 2>/dev/null)
+    _app_dump=$(dumpsys package "${_pkg}" </dev/null 2>/dev/null)
     _app_vc=$(echo "${_app_dump}" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
     _app_vn=$(echo "${_app_dump}" | awk -F= '/versionName=/{print $2; exit}' | tr -d ' \r\t\n')
     [ -z "${_app_vc}" ] && return 0
@@ -3725,9 +3753,9 @@ _mx_sync_version_state() {
         log_info "[VersionSync] Upgrading outdated companion app (${_app_vc} -> ${_mod_vc}) from module MountX.apk..."
         local _up_apk="/data/local/tmp/MountX_boot_upgrade.apk"
         cp -f "${MODULE_DIR}/MountX.apk" "${_up_apk}" 2>/dev/null && chmod 644 "${_up_apk}" 2>/dev/null
-        if pm install -r "${_up_apk}" >/dev/null 2>&1; then
+        if pm install -r "${_up_apk}" </dev/null >/dev/null 2>&1; then
             rm -f "${_up_apk}" "${MODULE_DIR}/MountX.apk" 2>/dev/null || true
-            _app_dump=$(dumpsys package "${_pkg}" 2>/dev/null)
+            _app_dump=$(dumpsys package "${_pkg}" </dev/null 2>/dev/null)
             _app_vc=$(echo "${_app_dump}" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)
             _app_vn=$(echo "${_app_dump}" | awk -F= '/versionName=/{print $2; exit}' | tr -d ' \r\t\n')
             log_info "[VersionSync] Companion app upgraded cleanly to v${_app_vn:-?} (${_app_vc})."
@@ -3753,15 +3781,15 @@ _mx_sync_version_state() {
 
 # ── Safe-Uninstall Guard ──────────────────────────────────────────────────────
 check_safe_uninstall() {
-    if ! pm path app.mountx >/dev/null 2>&1 && ! pm path app.mountx.debug >/dev/null 2>&1; then
+    if ! pm path app.mountx </dev/null >/dev/null 2>&1 && ! pm path app.mountx.debug </dev/null >/dev/null 2>&1; then
         # If module ZIP was flashed in recovery while pm was offline, install deferred MountX.apk now
         if [ -f "${MODULE_DIR}/MountX.apk" ] && [ -s "${MODULE_DIR}/MountX.apk" ]; then
             log_info "Detected deferred MountX.apk from offline/recovery flash. Installing companion app..."
             local _tmp_apk="/data/local/tmp/MountX_boot_install.apk"
             cp -f "${MODULE_DIR}/MountX.apk" "${_tmp_apk}" 2>/dev/null && chmod 644 "${_tmp_apk}" 2>/dev/null
-            if pm install -r "${_tmp_apk}" >/dev/null 2>&1 || pm install "${_tmp_apk}" >/dev/null 2>&1; then
+            if pm install -r "${_tmp_apk}" </dev/null >/dev/null 2>&1 || pm install "${_tmp_apk}" </dev/null >/dev/null 2>&1; then
                 rm -f "${_tmp_apk}" "${MODULE_DIR}/MountX.apk" 2>/dev/null || true
-                if pm path app.mountx >/dev/null 2>&1 || pm path app.mountx.debug >/dev/null 2>&1; then
+                if pm path app.mountx </dev/null >/dev/null 2>&1 || pm path app.mountx.debug </dev/null >/dev/null 2>&1; then
                     log_info "MountX companion app installed successfully on boot."
                     return 0
                 fi
@@ -3863,13 +3891,14 @@ main() {
         touch "${SD_BASE}/MountX/Android/data/.nomedia" 2>/dev/null
         touch "${SD_BASE}/MountX/Android/obb/.nomedia" 2>/dev/null
 
-        # Auto-sanitize any misplaced legacy rogue subfolders
+        # Detect legacy nested subfolders without deleting legitimate app-owned directories
         for _cat in data obb; do
             for _p in "${SD_BASE}/MountX/Android/${_cat}"/*; do
                 [ ! -d "${_p}" ] && continue
-                rm -rf "${_p}/Android" 2>/dev/null
                 _pn=$(basename "${_p}")
-                [ -d "${_p}/${_pn}" ] && rm -rf "${_p}/${_pn}" 2>/dev/null
+                if [ -d "${_p}/Android" ] || [ -d "${_p}/${_pn}" ]; then
+                    log_warn "[Storage] Detected nested folder inside ${_p}; left intact for safety (use Smart Restructure in app)."
+                fi
             done
         done
     else
@@ -3905,7 +3934,7 @@ main() {
     (sleep 300 && fstrim "${SD_BASE}" 2>/dev/null) &
 
     # Whitelist MountX in system Doze/battery optimization so background transfers never get killed
-    dumpsys deviceidle whitelist +app.mountx 2>/dev/null
+    dumpsys deviceidle whitelist +app.mountx </dev/null 2>/dev/null
 
     # Single-Instance Supervisor Guard: terminate previous watchdog supervisor before starting new one
     if [ -f "${PID_FILE}" ]; then

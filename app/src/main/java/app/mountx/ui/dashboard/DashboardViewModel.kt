@@ -119,6 +119,12 @@ class DashboardViewModel @Inject constructor(
     private val _allDisks = MutableStateFlow<List<app.mountx.data.model.SdCardDiskInfo>>(storageRepository.getCachedDisks())
     val allDisks: StateFlow<List<app.mountx.data.model.SdCardDiskInfo>> = _allDisks.asStateFlow()
 
+    private val _discoveredSdGames = MutableStateFlow<List<app.mountx.data.catalog.DiscoveredGame>>(emptyList())
+    val discoveredSdGames: StateFlow<List<app.mountx.data.catalog.DiscoveredGame>> = _discoveredSdGames.asStateFlow()
+
+    private val _isRestoringDiscovered = MutableStateFlow(false)
+    val isRestoringDiscovered: StateFlow<Boolean> = _isRestoringDiscovered.asStateFlow()
+
     private val _diskHealthStatus = MutableStateFlow(app.mountx.data.model.DiskHealthStatus.HEALTHY)
     val diskHealthStatus: StateFlow<app.mountx.data.model.DiskHealthStatus> = _diskHealthStatus.asStateFlow()
 
@@ -165,17 +171,11 @@ class DashboardViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppStatus())
 
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    private var backgroundDiscoveryJob: kotlinx.coroutines.Job? = null
+
     init {
-        refresh()
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // Delay size calculation so the initial cold-start render is not blocked
-                delay(2_500L)
-                games.first { it.isNotEmpty() }
-                val sdBase = appPreferences.sdBasePath.first()
-                gameRepository.calculateDataSizesBatch(games.value, sdBase)
-            } catch (_: Exception) {}
-        }
+        refresh(force = false)
         viewModelScope.launch {
             systemSyncMonitor.events.collect { event ->
                 when (event) {
@@ -193,17 +193,22 @@ class DashboardViewModel @Inject constructor(
                     }
                     else -> {}
                 }
-                refresh()
+                refresh(force = event !is app.mountx.service.SystemSyncEvent.RefreshAll)
             }
         }
     }
 
     fun refresh(force: Boolean = true) {
-        viewModelScope.launch {
+        if (!force && refreshJob?.isActive == true) return
+        if (force) refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _isRefreshing.value = true
+            var resolvedRootSolution = RootSolution.NONE
+            var resolvedSdBase = "/data/sdext2"
             try {
-                // When force is true (manual pull-to-refresh or onResume after permission grant), force fresh detection
+                // Phase 1 (Fast UI < 1.5s): root status, mounts, and disk hierarchy
                 val info = RootDetector.getRootAndModuleInfo(forceRefresh = force)
+                resolvedRootSolution = info.rootSolution
                 _rootSolution.value = info.rootSolution
                 _isModuleInstalled.value = info.isModuleInstalled
                 _moduleVersion.value = info.moduleVersion
@@ -214,12 +219,16 @@ class DashboardViewModel @Inject constructor(
                 }
 
                 val sdBase = appPreferences.sdBasePath.first()
+                resolvedSdBase = sdBase
 
-                // If root is active, block device is configured, and sdBase is not mounted, attempt auto-mounting backing partition
+                // If root is active and sdBase is not mounted yet (including fresh install before sdBlockDevice is set),
+                // auto-discover & mount the existing external F2FS/EXT4 MountX partition and persist it cleanly.
                 if (info.rootSolution != RootSolution.NONE && !RootShell.isMountpoint(sdBase)) {
-                    val blockDevice = appPreferences.sdBlockDevice.first().trim()
-                    if (blockDevice.isNotBlank() && RootShell.exists(blockDevice)) {
-                        storageRepository.mountSdPartition(blockDevice, sdBase)
+                    val configuredBlock = appPreferences.sdBlockDevice.first().trim()
+                    val mountedDev = storageRepository.autoDiscoverAndMountSdBase(sdBase, configuredBlock)
+                    if (!mountedDev.isNullOrBlank() && mountedDev != configuredBlock) {
+                        appPreferences.setSdBlockDevice(mountedDev)
+                        storageRepository.refreshStorage()
                     }
                 }
 
@@ -248,15 +257,26 @@ class DashboardViewModel @Inject constructor(
                     _diskHealthStatus.value = app.mountx.data.model.DiskHealthStatus.HEALTHY
                     _diskErrorDetails.value = null
                 }
-
-                // Background calculate game sizes so real storage is displayed accurately
-                launch(Dispatchers.IO) {
-                    val current = games.value
-                    gameRepository.calculateDataSizesBatch(current, sdBase)
-                }
-                loadLiveTelemetry()
             } finally {
                 _isRefreshing.value = false
+            }
+
+            // Phase 2 (Non-blocking Background): live telemetry, size calculation, and SD catalog scan
+            backgroundDiscoveryJob?.cancel()
+            backgroundDiscoveryJob = viewModelScope.launch(Dispatchers.IO) {
+                loadLiveTelemetry()
+                val current = games.value
+                gameRepository.calculateDataSizesBatch(current, resolvedSdBase)
+                if (resolvedRootSolution != RootSolution.NONE) {
+                    val installedMap = gameRepository.getInstalledApps(context).associate { it.packageName to it.displayName }
+                    val restored = gameRepository.autoRestoreCatalogAppsIfNeeded(context, resolvedSdBase, installedMap)
+                    if (restored > 0) {
+                        _moduleSyncToast.value = context.getString(R.string.dashboard_auto_restored_toast, restored)
+                        systemSyncMonitor.notifyRefreshAll()
+                    }
+                    val discovered = gameRepository.scanMicroSdGames(resolvedSdBase, installedMap)
+                    _discoveredSdGames.value = discovered.filter { !it.isAlreadyRegistered && (it.hasDataOnSd || it.hasObbOnSd) }
+                }
             }
         }
     }
@@ -443,14 +463,13 @@ class DashboardViewModel @Inject constructor(
                 val activePoints = selectedPoints.map { it.copy(enabled = true) }
                 val effectiveStrategy = conflictStrategy ?: appPreferences.conflictStrategy.first()
 
-                // Force stop active process before migration
-                RootShell.exec("am force-stop \"${game.packageName}\" 2>/dev/null")
-
-                // Unmount if currently mounted to prevent cyclic file locks
+                // Unmount if currently mounted to prevent cyclic file locks (unmountGame handles targeted force-stop)
                 if (game.mountStatus == MountStatus.MOUNTED) {
                     gameRepository.unmountGame(game) { prog ->
                         _operationProgress.value = prog
                     }
+                } else {
+                    RootShell.exec("am force-stop \"${game.packageName}\" 2>/dev/null")
                 }
 
                 val result = storageRepository.moveGameMountPoints(
@@ -492,6 +511,38 @@ class DashboardViewModel @Inject constructor(
 
     suspend fun isGameRunning(packageName: String): Boolean {
         return gameRepository.isGameRunning(packageName)
+    }
+
+    fun onModuleInstalledOrEnabled() {
+        viewModelScope.launch {
+            // Brief settle for service.sh live launch, then refresh Dashboard, Storage, and Apps tabs together
+            delay(400L)
+            refresh(force = true)
+            systemSyncMonitor.notifyRefreshAll()
+        }
+    }
+
+    fun restoreAllDiscoveredSdApps() {
+        if (_isRestoringDiscovered.value) return
+        val targets = _discoveredSdGames.value.toList()
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            _isRestoringDiscovered.value = true
+            try {
+                val sdBase = appPreferences.sdBasePath.first()
+                var count = 0
+                for (g in targets) {
+                    if (gameRepository.importDiscoveredGame(g, sdBase, autoMountIfInstalled = true).isSuccess) {
+                        count++
+                    }
+                }
+                _moduleSyncToast.value = context.getString(R.string.portability_restore_success, count)
+                systemSyncMonitor.notifyRefreshAll()
+                refresh(force = true)
+            } finally {
+                _isRestoringDiscovered.value = false
+            }
+        }
     }
 
     fun syncOutdatedModule() {

@@ -429,10 +429,13 @@ __MX_CANDS__
                 )
             }
 
-            // Inspect binary AndroidManifest inside base.apk safely
+            // Inspect binary AndroidManifest inside base.apk safely (keep staged temp APK alive until resources/label are read)
             var pkgInfo: PackageInfo? = null
             var tempStagedApk: File? = null
             var readableApk = false
+            var label: String? = null
+            var verName: String? = null
+            var verCode = 0L
             try {
                 val pm = context.packageManager
                 val baseFile = File(baseApk.path)
@@ -455,8 +458,25 @@ __MX_CANDS__
                         @Suppress("DEPRECATION")
                         pm.getPackageArchiveInfo(probePath, PackageManager.GET_META_DATA)
                     }
-                    pkgInfo?.applicationInfo?.sourceDir = probePath
-                    pkgInfo?.applicationInfo?.publicSourceDir = probePath
+                    pkgInfo?.applicationInfo?.let { ai ->
+                        ai.sourceDir = probePath
+                        ai.publicSourceDir = probePath
+                        val appClassName = ai.name
+                        val candidateFromLoad = runCatching { ai.loadLabel(pm).toString() }.getOrNull()
+                            ?.takeIf { it.isNotBlank() && it != packageName && it != appClassName }
+                        val candidateFromRes = if (candidateFromLoad == null && ai.labelRes != 0) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                val res = pm.getResourcesForApplication(ai)
+                                res.getString(ai.labelRes)
+                            }.getOrNull()?.takeIf { it.isNotBlank() && it != packageName && it != appClassName }
+                        } else null
+                        label = (candidateFromLoad ?: candidateFromRes)?.takeUnless {
+                            it.startsWith("androidx.") || it.endsWith("Application")
+                        }
+                    }
+                    verName = pkgInfo?.versionName
+                    verCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 0L
                 }
             } catch (e: Exception) {
                 AppLogger.warn("AppPackageInspector", "Manifest parse note for $packageName: ${e.message}")
@@ -494,12 +514,6 @@ __MX_CANDS__
                 )
             }
 
-            val label = pkgInfo?.applicationInfo?.let { ai ->
-                runCatching { ai.loadLabel(context.packageManager).toString() }.getOrNull()
-            }?.takeIf { it.isNotBlank() && it != packageName }
-
-            val verName = pkgInfo?.versionName
-            val verCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 0L
             val orderedPaths = listOf(baseApk.path) + splitFiles.sortedBy { it.name }.map { it.path }
 
             SdApkInstallStatus(

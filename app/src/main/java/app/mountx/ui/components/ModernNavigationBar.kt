@@ -39,14 +39,17 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mountx.ui.navigation.Screen
+import app.mountx.ui.theme.AdaptiveWidthClass
 import app.mountx.ui.theme.DarkBackground
 import app.mountx.ui.theme.DarkSurface
 import app.mountx.ui.theme.HyperCyan
 import app.mountx.ui.theme.HyperCyanBright
+import app.mountx.ui.theme.LocalMountXAdaptive
 import app.mountx.ui.theme.MountXTheme
 
 /**
@@ -69,6 +72,8 @@ fun ModernNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val adaptive = LocalMountXAdaptive.current
+    val isNarrow = adaptive.widthClass == AdaptiveWidthClass.NARROW
     val barShape = RoundedCornerShape(26.dp)
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
@@ -80,7 +85,7 @@ fun ModernNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = if (isNarrow) 8.dp else 14.dp, vertical = 8.dp)
     ) {
         Surface(
             modifier = Modifier
@@ -99,7 +104,7 @@ fun ModernNavigationBar(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = if (isNarrow) 3.dp else 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -131,6 +136,7 @@ private fun CyberNavItem(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val adaptive = LocalMountXAdaptive.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     val activeColor = if (isDark) HyperCyanBright else Color(0xFF4F46E5)
@@ -158,7 +164,7 @@ private fun CyberNavItem(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = if (adaptive.widthClass == AdaptiveWidthClass.NARROW) 1.dp else 4.dp, vertical = 2.dp)
         ) {
             Icon(
                 imageVector = if (selected) screen.icon else screen.unselectedIcon,
@@ -169,16 +175,22 @@ private fun CyberNavItem(
 
             Spacer(modifier = Modifier.height(2.dp))
 
+            val labelFontSize = when {
+                adaptive.widthDp <= 340 || adaptive.fontScale >= 1.25f -> 9.sp
+                adaptive.widthClass == AdaptiveWidthClass.NARROW -> 9.5.sp
+                else -> 10.5.sp
+            }
             Text(
                 text = stringResource(screen.titleRes),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
+                    fontSize = labelFontSize,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    letterSpacing = 0.sp
+                    letterSpacing = (-0.1).sp
                 ),
                 color = contentColor,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.height(2.dp))

@@ -1732,6 +1732,7 @@ fun ModernGameCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiscoveredGamesBanner(
     discoveredGames: List<DiscoveredGame>,
@@ -1853,12 +1854,10 @@ private fun DiscoveredGamesBanner(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TextButton(
                     onClick = onDismiss,
@@ -1941,11 +1940,10 @@ private fun DiscoveredGamesBanner(
 
                 val hasRestructure = discoveredGames.any { it.needsRestructure }
                 if (hasRestructure) {
-                    Spacer(modifier = Modifier.width(6.dp))
                     Button(
                         onClick = onRestructure,
                         enabled = !isImporting,
-                        modifier = Modifier.height(30.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ElectricIndigoLight,
@@ -1953,7 +1951,7 @@ private fun DiscoveredGamesBanner(
                             disabledContainerColor = ElectricIndigoLight.copy(alpha = 0.4f),
                             disabledContentColor = Color.White.copy(alpha = 0.6f)
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoFixHigh,
@@ -1973,7 +1971,6 @@ private fun DiscoveredGamesBanner(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
                 Button(
                     onClick = {
                         if (!isImporting) {
@@ -1981,7 +1978,7 @@ private fun DiscoveredGamesBanner(
                         }
                     },
                     enabled = !isImporting,
-                    modifier = Modifier.height(30.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = activeEmerald,
@@ -1989,7 +1986,7 @@ private fun DiscoveredGamesBanner(
                         disabledContainerColor = activeEmerald.copy(alpha = 0.5f),
                         disabledContentColor = (if (isDark) Color.Black else Color.White).copy(alpha = 0.7f)
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     if (isImporting) {
                         CircularProgressIndicator(

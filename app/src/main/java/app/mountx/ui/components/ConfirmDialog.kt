@@ -2,6 +2,7 @@ package app.mountx.ui.components
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,7 +57,7 @@ fun ConfirmDialog(
                 onClick = onConfirm,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                modifier = Modifier.height(42.dp),
+                modifier = Modifier.heightIn(min = 44.dp),
                 colors = if (isDestructive) {
                     ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 } else {
@@ -73,7 +74,7 @@ fun ConfirmDialog(
             TextButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(42.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(
                     text = cancelText, 

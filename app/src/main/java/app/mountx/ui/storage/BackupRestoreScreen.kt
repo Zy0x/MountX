@@ -10,10 +10,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.text.style.TextOverflow
+import app.mountx.data.catalog.RomMigrationSnapshot
+import app.mountx.util.FormatUtils
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +52,14 @@ fun BackupRestoreScreen(
     modifier: Modifier = Modifier
 ) {
     val statusMessage by viewModel.statusMessage.collectAsState()
+    val romSnapshots by viewModel.romSnapshots.collectAsState()
+    val isMigrationBusy by viewModel.isMigrationBusy.collectAsState()
+    val migrationProgressText by viewModel.migrationProgressText.collectAsState()
+    var pendingDeleteSnapshot by remember { mutableStateOf<RomMigrationSnapshot?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshRomSnapshots()
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -92,7 +105,9 @@ fun BackupRestoreScreen(
             // Status Feedback Card
             if (statusMessage != null) {
                 item {
-                    val isSuccess = statusMessage?.contains("OK") == true
+                    val isSuccess = statusMessage == "EXPORT_OK" ||
+                        statusMessage == "IMPORT_OK" ||
+                        statusMessage?.startsWith("MIGRATION_OK:") == true
                     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                     val containerColor = if (isSuccess) {
                         if (isDark) BadgeMountedBgDark else BadgeMountedBgLight
@@ -138,7 +153,7 @@ fun BackupRestoreScreen(
                                     text = when (statusMessage) {
                                         "EXPORT_OK" -> stringResource(R.string.backup_success, "JSON")
                                         "IMPORT_OK" -> stringResource(R.string.restore_success)
-                                        else -> statusMessage ?: ""
+                                        else -> statusMessage?.removePrefix("MIGRATION_OK:") ?: ""
                                     },
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface
@@ -152,6 +167,194 @@ fun BackupRestoreScreen(
                                     stringResource(R.string.common_close),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1-Tap ROM Migration Snapshot Card
+            item {
+                SectionHeader(title = stringResource(R.string.rom_migration_title))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.rom_migration_desc),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (isMigrationBusy) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                            )
+                            if (!migrationProgressText.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = migrationProgressText ?: "",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { viewModel.backupAllForRomMigration() },
+                                enabled = !isMigrationBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    stringResource(R.string.rom_migration_backup_all),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { viewModel.restoreAllFromRomMigration() },
+                                enabled = !isMigrationBusy && romSnapshots.isNotEmpty(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    stringResource(R.string.rom_migration_restore_all),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (romSnapshots.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.rom_migration_empty),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                romSnapshots.forEach { snap ->
+                                    val label = snap.displayName.ifBlank { snap.packageName }
+                                    val privSizeText = if (snap.hasPrivateData && snap.privateDataBytes > 0L) {
+                                        FormatUtils.formatBytes(snap.privateDataBytes)
+                                    } else {
+                                        "0 B"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = snap.packageName,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.rom_migration_snapshot_meta,
+                                                        snap.versionName.ifBlank { snap.versionCode.toString() },
+                                                        snap.apkCount,
+                                                        FormatUtils.formatBytes(snap.apkBytes),
+                                                        privSizeText
+                                                    ),
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { viewModel.restoreSingleRomSnapshot(snap) },
+                                                enabled = !isMigrationBusy
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Restore,
+                                                    contentDescription = stringResource(R.string.rom_migration_restore_one_cd, label),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { pendingDeleteSnapshot = snap },
+                                                enabled = !isMigrationBusy
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = stringResource(R.string.rom_migration_delete_one_cd, label),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -267,6 +470,32 @@ fun BackupRestoreScreen(
                     }
                 }
             }
+        }
+        pendingDeleteSnapshot?.let { snap ->
+            val label = snap.displayName.ifBlank { snap.packageName }
+            AlertDialog(
+                onDismissRequest = { pendingDeleteSnapshot = null },
+                title = { Text(stringResource(R.string.rom_migration_delete_title)) },
+                text = { Text(stringResource(R.string.rom_migration_delete_desc, label)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteRomSnapshot(snap)
+                            pendingDeleteSnapshot = null
+                        }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.rom_migration_delete_confirm),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteSnapshot = null }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            )
         }
     }
 }

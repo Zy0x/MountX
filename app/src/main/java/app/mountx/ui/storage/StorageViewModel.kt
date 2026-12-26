@@ -1119,5 +1119,129 @@ class StorageViewModel @Inject constructor(
 
     fun exportConfig(uri: android.net.Uri) {}
     fun importConfig(uri: android.net.Uri) {}
+
+    private val _romSnapshots = MutableStateFlow<List<app.mountx.data.catalog.RomMigrationSnapshot>>(emptyList())
+    val romSnapshots: StateFlow<List<app.mountx.data.catalog.RomMigrationSnapshot>> = _romSnapshots.asStateFlow()
+
+    private val _isMigrationBusy = MutableStateFlow(false)
+    val isMigrationBusy: StateFlow<Boolean> = _isMigrationBusy.asStateFlow()
+
+    private val _migrationProgressText = MutableStateFlow<String?>(null)
+    val migrationProgressText: StateFlow<String?> = _migrationProgressText.asStateFlow()
+
+    fun refreshRomSnapshots() {
+        viewModelScope.launch {
+            val sdBase = appPreferences.sdBasePath.first().ifBlank { "/data/sdext2" }
+            _romSnapshots.value = gameRepository.listRomMigrationSnapshots(sdBase)
+        }
+    }
+
+    fun backupAllForRomMigration() {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            _isMigrationBusy.value = true
+            _migrationProgressText.value = context.getString(R.string.rom_migration_backup_all)
+            val sdBase = appPreferences.sdBasePath.first().ifBlank { "/data/sdext2" }
+            val res = gameRepository.backupAllGamesRomSnapshot(sdBase) { step ->
+                _migrationProgressText.value = step
+            }
+            _romSnapshots.value = gameRepository.listRomMigrationSnapshots(sdBase)
+            _isMigrationBusy.value = false
+            _migrationProgressText.value = null
+            if (res.isSuccess) {
+                val (okCount, errors) = res.getOrThrow()
+                _statusMessage.value = if (errors.isEmpty()) {
+                    "MIGRATION_OK:" + context.getString(R.string.rom_migration_backup_ok, okCount)
+                } else {
+                    context.getString(
+                        R.string.rom_migration_partial_warn,
+                        okCount,
+                        errors.size,
+                        errors.joinToString("; ")
+                    )
+                }
+            } else {
+                _statusMessage.value = context.getString(
+                    R.string.rom_migration_error,
+                    res.exceptionOrNull()?.message ?: "Unknown error"
+                )
+            }
+        }
+    }
+
+    fun restoreAllFromRomMigration() {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            _isMigrationBusy.value = true
+            _migrationProgressText.value = context.getString(R.string.rom_migration_restore_all)
+            val sdBase = appPreferences.sdBasePath.first().ifBlank { "/data/sdext2" }
+            val res = gameRepository.restoreAllGamesRomSnapshot(sdBase) { step ->
+                _migrationProgressText.value = step
+            }
+            _romSnapshots.value = gameRepository.listRomMigrationSnapshots(sdBase)
+            _isMigrationBusy.value = false
+            _migrationProgressText.value = null
+            if (res.isSuccess) {
+                val (okCount, errors) = res.getOrThrow()
+                _statusMessage.value = if (errors.isEmpty()) {
+                    "MIGRATION_OK:" + context.getString(R.string.rom_migration_restore_ok, okCount)
+                } else {
+                    context.getString(
+                        R.string.rom_migration_partial_warn,
+                        okCount,
+                        errors.size,
+                        errors.joinToString("; ")
+                    )
+                }
+            } else {
+                _statusMessage.value = context.getString(
+                    R.string.rom_migration_error,
+                    res.exceptionOrNull()?.message ?: "Unknown error"
+                )
+            }
+        }
+    }
+
+    fun restoreSingleRomSnapshot(snapshot: app.mountx.data.catalog.RomMigrationSnapshot) {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            _isMigrationBusy.value = true
+            _migrationProgressText.value = snapshot.displayName.ifBlank { snapshot.packageName }
+            val sdBase = snapshot.sdBase.ifBlank { appPreferences.sdBasePath.first().ifBlank { "/data/sdext2" } }
+            val res = gameRepository.restoreGameRomSnapshot(snapshot, sdBase) { step ->
+                _migrationProgressText.value = step
+            }
+            _isMigrationBusy.value = false
+            _migrationProgressText.value = null
+            if (res.isSuccess) {
+                _statusMessage.value = "MIGRATION_OK:" + context.getString(R.string.rom_migration_restore_ok, 1)
+            } else {
+                _statusMessage.value = context.getString(
+                    R.string.rom_migration_error,
+                    res.exceptionOrNull()?.message ?: "Unknown error"
+                )
+            }
+        }
+    }
+
+    fun deleteRomSnapshot(snapshot: app.mountx.data.catalog.RomMigrationSnapshot) {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            val sdBase = snapshot.sdBase.ifBlank { appPreferences.sdBasePath.first().ifBlank { "/data/sdext2" } }
+            val res = gameRepository.deleteRomMigrationSnapshot(sdBase, snapshot.packageName)
+            _romSnapshots.value = gameRepository.listRomMigrationSnapshots(sdBase)
+            if (res.isSuccess) {
+                _statusMessage.value = "MIGRATION_OK:" + context.getString(
+                    R.string.rom_migration_delete_ok,
+                    snapshot.displayName.ifBlank { snapshot.packageName }
+                )
+            } else {
+                _statusMessage.value = context.getString(
+                    R.string.rom_migration_error,
+                    res.exceptionOrNull()?.message ?: "Unknown error"
+                )
+            }
+        }
+    }
 }
 

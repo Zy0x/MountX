@@ -2,7 +2,7 @@
 <resources>
     <!-- App -->
     <string name="app_name">MountX</string>
-    <string name="app_description">Seamless storage redirection &amp; external bind engine</string>
+    <string name="app_description">Direct storage redirection and bind-mount engine</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_dashboard">Dashboard</string>
@@ -19,16 +19,16 @@
     <string name="settings_portability_import">Import Snapshot</string>
     <string name="settings_portability_import_dialog_title">Import Snapshot Configuration</string>
     <string name="settings_portability_import_dialog_msg">Backup file contains %1$d app(s) from %2$s.</string>
-    <string name="settings_portability_merge_btn">Merge (Keep Existing)</string>
+    <string name="settings_portability_merge_btn">Merge Existing</string>
     <string name="settings_portability_merge_desc">Add new apps from backup without touching existing configured apps.</string>
-    <string name="settings_portability_replace_btn">Replace All (Clean Restore)</string>
+    <string name="settings_portability_replace_btn">Replace All</string>
     <string name="settings_portability_replace_desc">Reset current apps and preferences, and restore cleanly from the snapshot.</string>
     <string name="settings_portability_export_success">Snapshot configuration exported successfully.</string>
     <string name="settings_portability_import_success">Snapshot restored successfully (%1$d apps imported).</string>
 
     <!-- Dashboard -->
     <string name="dashboard_title">MountX</string>
-    <string name="dashboard_subtitle">Game Storage Manager</string>
+    <string name="dashboard_subtitle">App Storage Manager</string>
     <string name="dashboard_root_status">Root Status</string>
     <string name="dashboard_module_status">Module Status</string>
     <string name="dashboard_module_installed">Module Installed</string>
@@ -99,14 +99,14 @@
     <string name="games_filter_all">All</string>
     <string name="games_filter_mounted">Mounted</string>
     <string name="games_filter_unmounted">Unmounted</string>
-    <string name="games_sort_title">Sort Games</string>
+    <string name="games_sort_title">Sort Apps</string>
     <string name="games_sort_size_desc">Largest Size</string>
     <string name="games_sort_name_asc">Name (A-Z)</string>
     <string name="games_batch_mount_all">Mount All</string>
     <string name="games_batch_unmount_all">Unmount All</string>
 
     <!-- Add Game Sheet -->
-    <string name="add_game_title">Add Game</string>
+    <string name="add_game_title">Add App</string>
     <string name="add_game_package_hint">Package name (e.g. com.example.game)</string>
     <string name="add_game_package_label">Package Name</string>
     <string name="add_game_name_label">Display Name</string>
@@ -124,9 +124,9 @@
     <string name="add_game_mode_files">FILES — Mount only /files subfolder</string>
     <string name="add_game_mode_pkg_desc">Recommended for most apps &amp; games (WuWa, PUBG, CapCut, maps)</string>
     <string name="add_game_mode_files_desc">Use for apps that keep databases internal (Genshin, HSR, ZZZ)</string>
-    <string name="add_game_button">Add Game</string>
+    <string name="add_game_button">Add App</string>
     <string name="add_game_error_empty">Package name cannot be empty.</string>
-    <string name="add_game_error_exists">This game is already in the list.</string>
+    <string name="add_game_error_exists">This app is already in the list.</string>
     <string name="manual_app_status_checking">Verifying package…</string>
     <string name="manual_app_status_detected">Application detected on device</string>
     <string name="manual_app_status_not_found">Application is not installed on this device.</string>
@@ -305,8 +305,8 @@
     <string name="storage_quick_actions">Partition Actions</string>
     <string name="storage_danger_zone">Danger Zone</string>
     <string name="storage_backup_quick">Configuration Portability</string>
-    <string name="storage_backup_export_sub">Save game registry to JSON</string>
-    <string name="storage_backup_import_sub">Restore game registry from JSON</string>
+    <string name="storage_backup_export_sub">Save app registry to JSON</string>
+    <string name="storage_backup_import_sub">Restore app registry from JSON</string>
     <string name="storage_unmounted_hint">Mount the secondary partition to enable transparent data redirection.</string>
     <string name="storage_active_mount">Active Mount</string>
     <string name="storage_internal_title">Internal Storage (/data)</string>
@@ -341,7 +341,7 @@
     <string name="storage_fsck_desc">Verify filesystem integrity while unmounted.</string>
     <string name="storage_fsck_result_title">Filesystem Check Result</string>
     <string name="storage_fsck_mounted_warning">Partition must be unmounted before running a filesystem check.</string>
-    <string name="storage_view_games">View Games</string>
+    <string name="storage_view_games">View Apps</string>
 
     <!-- Visual Disk Map & Partition Wizard -->
     <string name="storage_disk_title">Physical Disk</string>
@@ -453,6 +453,24 @@
     <string name="backup_error">Backup failed: %1$s</string>
     <string name="restore_success">Config restored successfully!</string>
     <string name="restore_error">Restore failed: %1$s</string>
+
+    <!-- 1-Tap ROM Migration Snapshot -->
+    <string name="rom_migration_title">1-Tap ROM Migration Snapshot</string>
+    <string name="rom_migration_desc">Save exact Split-APKs and private internal data (uid/shared_prefs/login, excluding cache) on your SD card while leaving large OBB/assets untouched. After switching ROMs, tap Restore All to reinstall exact APKs, restore UID permissions + SELinux labels, and re-mount SD data without re-downloading.</string>
+    <string name="rom_migration_backup_all">Backup All</string>
+    <string name="rom_migration_restore_all">Restore All</string>
+    <string name="rom_migration_empty">No ROM migration snapshots saved yet. Tap Backup All to create one.</string>
+    <string name="rom_migration_snapshot_meta">v%1$s • %2$d APK (%3$s) • Private Data %4$s</string>
+    <string name="rom_migration_restore_one_cd">Restore %1$s</string>
+    <string name="rom_migration_delete_one_cd">Delete snapshot %1$s</string>
+    <string name="rom_migration_delete_title">Delete Snapshot?</string>
+    <string name="rom_migration_delete_desc">Remove the saved Split-APK and private data snapshot for %1$s? External game data on MicroSD will not be deleted.</string>
+    <string name="rom_migration_delete_confirm">Delete</string>
+    <string name="rom_migration_backup_ok">Saved %1$d ROM snapshot(s) cleanly.</string>
+    <string name="rom_migration_restore_ok">Restored %1$d game(s) with APK, private data, and SD bind-mounts.</string>
+    <string name="rom_migration_delete_ok">Deleted ROM snapshot for %1$s.</string>
+    <string name="rom_migration_partial_warn">Completed %1$d, %2$d issue(s): %3$s</string>
+    <string name="rom_migration_error">ROM migration failed: %1$s</string>
 
     <!-- Logs Screen -->
     <string name="logs_title">Logs</string>
@@ -575,10 +593,10 @@
     <string name="storage_flash_maint_title">Flash Storage Maintenance</string>
     <string name="storage_global_trim_btn">Global FSTRIM</string>
     <string name="storage_global_trim_desc">Discard unused blocks across all mounted partitions to restore write speed.</string>
-    <string name="storage_f2fs_gc_btn">F2FS Urgent Garbage Collection</string>
+    <string name="storage_f2fs_gc_btn">F2FS Garbage Collect</string>
     <string name="storage_f2fs_gc_desc">Pre-clean dirty segments before launching heavy games to prevent frame drops.</string>
     <string name="storage_benchmark_title">Quick Read &amp; Latency Benchmark</string>
-    <string name="storage_benchmark_btn">Run Benchmark (64 MB)</string>
+    <string name="storage_benchmark_btn">Benchmark (64 MB)</string>
     <string name="storage_benchmark_running">Benchmarking storage…</string>
     <string name="storage_benchmark_speed">Read Speed</string>
     <string name="storage_benchmark_latency">Access Latency</string>
@@ -592,7 +610,7 @@
     <string name="storage_action_fsck_desc">Diagnose and repair filesystem metadata inconsistencies.</string>
     <string name="storage_action_trim_partition">Run FSTRIM on Partition</string>
     <string name="storage_action_trim_partition_desc">Reclaim free space blocks on this mounted partition.</string>
-    <string name="storage_action_details">Partition Details &amp; Mount Flags</string>
+    <string name="storage_action_details">Partition Details</string>
     <string name="storage_action_details_desc">Inspect UUID, dev node, and active kernel mount options.</string>
     <string name="storage_trim_result_title">TRIM Execution Result</string>
     <string name="storage_status_io_ok">I/O optimizations applied successfully</string>
@@ -697,10 +715,10 @@
     <!-- Emergency Rescue -->
     <string name="settings_emergency_title">Emergency Rescue</string>
     <string name="settings_emergency_desc">Disaster recovery: force unmount all apps, reset internal storage permissions, and restore SELinux.</string>
-    <string name="settings_emergency_panic_btn">Emergency Panic Reset (Unmount &amp; Reset Permissions)</string>
+    <string name="settings_emergency_panic_btn">Emergency Reset</string>
     <string name="settings_emergency_panic_confirm_title">Emergency Panic Reset</string>
     <string name="settings_emergency_panic_confirm_msg">This will force unmount all app directories, terminate related background locks, and restore default internal Android storage permissions. Continue?</string>
-    <string name="settings_emergency_generate_script">Generate Rescue Script (/sdcard)</string>
+    <string name="settings_emergency_generate_script">Save Rescue Script</string>
     <string name="settings_emergency_script_success">Rescue script created at /sdcard/MountX_Emergency_Restore.sh</string>
 
     <!-- MicroSD Portability & Smart Discovery -->
@@ -781,7 +799,7 @@
     <string name="gerbong_app_package_title">App Package</string>
     <string name="gerbong_app_package_desc">APK binaries and native libraries in /data/app/.</string>
     <string name="gerbong_experimental_section">Advanced / Experimental Options</string>
-    <string name="gerbong_experimental_warning_title">⚠️ Experimental Risk Warning</string>
+    <string name="gerbong_experimental_warning_title">Experimental Risk Warning</string>
     <string name="gerbong_experimental_warning_msg">Moving app binaries or native libraries may trigger force closes (kernel noexec/SELinux) or Play Store update errors. This feature is intended for advanced users with ext4 partitions. Use at your own risk.</string>
     <string name="gerbong_experimental_confirm">I Understand the Risks</string>
 
@@ -798,7 +816,7 @@
     <string name="mount_copy_path">Copy Path</string>
     <string name="mount_path_copied">Path copied to clipboard</string>
     <string name="mount_guide_banner_title">How MountX Works</string>
-    <string name="mount_guide_banner_desc">Data is safely offloaded to your MicroSD card and linked to phone memory. The game accesses files seamlessly without consuming internal storage.</string>
+    <string name="mount_guide_banner_desc">App data moves to MicroSD and binds back to phone storage so it uses no internal space.</string>
     <string name="mount_details_category_label">Category</string>
     <string name="mount_details_source_label">Physical Source (MicroSD)</string>
     <string name="mount_details_target_label">Virtual Target (Phone Memory)</string>
@@ -807,7 +825,7 @@
     <string name="mount_close">Close</string>
     <string name="dialog_delete_app_title">Remove Application from MountX</string>
     <string name="dialog_delete_app_subtitle">Select data cleanup options for %1$s:</string>
-    <string name="dialog_delete_restore_btn">Restore to Internal &amp; Remove</string>
+    <string name="dialog_delete_restore_btn">Restore &amp; Remove</string>
     <string name="dialog_delete_restore_desc">Copy all MicroSD data back to internal memory, restore permissions (chmod 775 &amp; restorecon -FR), then remove entry from MountX.</string>
     <string name="dialog_delete_unmount_btn">Unmount Only &amp; Remove</string>
     <string name="dialog_delete_unmount_desc">Only unmount partition. Physical data remains safe on MicroSD, and entry is removed from MountX.</string>
@@ -867,8 +885,8 @@
     <string name="mount_external_guidance_desc">Connect a Type-C External SSD, USB OTG drive, or MicroSD to your phone, then tap \'Rescan Storage\' to select an external partition.</string>
     <string name="mount_btn_move_to_disk">Move to %1$s (%2$s)</string>
     <string name="mount_btn_move_to_partition">Move to %1$s • %2$s (%3$s)</string>
-    <string name="mount_btn_restore_internal">Restore to Internal Memory (%1$s)</string>
-    <string name="mount_btn_restore_insufficient">Insufficient internal phone storage for restore</string>
+    <string name="mount_btn_restore_internal">Restore (%1$s)</string>
+    <string name="mount_btn_restore_insufficient">Not enough internal space</string>
     <string name="mount_btn_remove_game">Remove from MountX</string>
     <string name="mount_status_summary_active">Data actively linked on %1$s</string>
     <string name="mount_status_summary_standby">Data stored on internal memory</string>
@@ -895,7 +913,7 @@
     <string name="manage_badge_optional">Optional</string>
     <string name="manage_badge_not_recommended">Not recommended</string>
     <string name="manage_btn_manage_storage">Manage Storage</string>
-    <string name="manage_btn_restore_internal">Restore to Internal Memory</string>
+    <string name="manage_btn_restore_internal">Restore to Internal</string>
     <string name="manage_status_mounted">Mounted and operational</string>
     <string name="manage_status_internal">In internal memory</string>
     <string name="manage_status_safe_to_move">Safe to move. Does not affect game performance.</string>
@@ -978,7 +996,7 @@
     <string name="manage_method_selector_title">System Category Storage Method</string>
     <string name="manage_method_selector_subtitle">Choose how internal and system data are stored on target storage:</string>
     <string name="manage_method_auto_title">Auto (Recommended)</string>
-    <string name="manage_method_auto_desc">Intelligently selects the best format for target storage</string>
+    <string name="manage_method_auto_desc">Picks ext4 image or direct folder based on partition type</string>
     <string name="manage_method_auto_badge_native">Optimal</string>
     <string name="manage_method_auto_badge_container">Container</string>
     <string name="manage_method_native_title">Direct Native Folder</string>
@@ -1096,7 +1114,7 @@
     <string name="migration_conflict_backup_desc">Rename old folder at destination to a backup before copying.</string>
     <string name="migration_confirm_btn_start_move">Start Migration</string>
     <string name="migration_confirm_btn_start_restore">Start Restore</string>
-    <string name="manage_btn_restore_internal_with_size">Restore to Internal (%1$s)</string>
+    <string name="manage_btn_restore_internal_with_size">Restore (%1$s)</string>
 
     <!-- v2.2.24 Features & Enhancements -->
     <string name="game_detail_tab_info">App Info</string>
@@ -1106,7 +1124,7 @@
     <string name="module_status_not_installed_desc">The MountX Magisk/KernelSU module is required for boot persistence and namespace isolation.</string>
     <string name="module_status_disabled_desc">The MountX module exists but is currently disabled in your root manager.</string>
     <string name="module_root_solution_detected">Detected Root Environment</string>
-    <string name="module_action_auto_install_title">Install Automatically (Root Flash)</string>
+    <string name="module_action_auto_install_title">Install via Root</string>
     <string name="module_action_auto_install_desc">Installs and activates the module directly via root without manual recovery flash.</string>
     <string name="module_action_enable_title">Re-enable Module</string>
     <string name="module_action_enable_desc">Removes the disable flag so the module runs on next boot.</string>
@@ -1173,7 +1191,7 @@
     <!-- MicroSD Health & Hardware I/O Error Alerts -->
     <string name="notif_disk_error_title">MicroSD Hardware Failure Detected</string>
     <string name="notif_disk_error_desc">MicroSD experienced hardware I/O errors or power cutoff. Mounts detached to prevent game freezing.</string>
-    <string name="notif_active_status_title_error">⚠️ Disk Error: MicroSD Unresponsive</string>
+    <string name="notif_active_status_title_error">Disk Error: MicroSD Unresponsive</string>
     <string name="notif_active_status_error_summary">Hardware I/O error detected · Mounts suspended</string>
     <string name="dashboard_disk_error_title">MicroSD Card Issue (Hardware I/O Error)</string>
     <string name="dashboard_disk_error_desc">The system detected critical read/write errors on your MicroSD card (msdc power-off / CRC timeout). Games may freeze or show black screens if launched.</string>
@@ -1369,7 +1387,7 @@
     <string name="file_picker_empty_dir">(Directory empty or no subfolders)</string>
     <string name="file_picker_parent_desc">Parent</string>
     <string name="file_picker_parent_item">.. (Back to parent directory)</string>
-    <string name="file_picker_kernel_fs_blocked">⚠️ Virtual Kernel Filesystem is prohibited from mounting</string>
+    <string name="file_picker_kernel_fs_blocked">Virtual kernel filesystems cannot be mounted</string>
     <string name="file_picker_select_high_risk">Select (High Risk)</string>
     <string name="file_picker_select_folder">Select This Folder</string>
     <string name="file_picker_system_risk_title">System Risk Warning</string>
@@ -1557,9 +1575,9 @@
     <string name="reconciling_permissions">Reconciling permissions…</string>
     <string name="toast_reconcile_success">Storage permissions and SELinux context synchronized successfully (UID %1$s).</string>
     <string name="toast_reconcile_failed">Failed to reconcile permissions: %1$s</string>
-    <string name="category_preset_optimal">⚡ Fast &amp; Safe</string>
+    <string name="category_preset_optimal">Fast &amp; Safe</string>
     <string name="category_preset_optimal_desc">Data + OBB + Cache (leaves APK &amp; Lib on internal flash for peak performance)</string>
-    <string name="category_preset_all">📦 Select All</string>
+    <string name="category_preset_all">Select All</string>
     <string name="category_preset_deselect">Deselect All</string>
     <string name="btn_clean_all_cache">Clean All Caches</string>
     <string name="dialog_clean_all_cache_title">Clean All App Caches</string>
@@ -1571,8 +1589,8 @@
     <string name="root_temproot">TempRoot (RAM Mode)</string>
     <string name="dashboard_temproot_banner_title">TempRoot Active (RAM Safe Mode)</string>
     <string name="dashboard_temproot_banner_desc">Zero risk of bootloop or banking detection. Toolchain and storage mounts run purely in volatile RAM without modifying system partitions.</string>
-    <string name="dashboard_temproot_btn_mount_all">⚡ Quick-Mount All</string>
-    <string name="notif_unmounted_warning_title">⚠️ MountX: Game Data Disconnected!</string>
+    <string name="dashboard_temproot_btn_mount_all">Quick-Mount All</string>
+    <string name="notif_unmounted_warning_title">MountX: App Data Disconnected</string>
     <string name="notif_unmounted_warning_desc">%1$d game(s) unmounted. Run TempRoot &amp; tap Mount All before playing!</string>
     <string name="notif_unmounted_warning_big_desc">%1$d game data folders are disconnected after reboot. To prevent games from re-downloading data or overwriting files, run TempRoot and tap Mount All before launching any games.</string>
 
@@ -1604,10 +1622,14 @@
     <string name="badge_app_suspended">Suspended</string>
     <string name="app_detail_suspended_title">App Suspended in Launcher</string>
     <string name="app_detail_suspended_desc">This app is currently paused (suspended) by Android, making it greyed out or unavailable in the launcher. Unlock it now so you can open it normally.</string>
-    <string name="btn_unsuspend_app">Unlock App (Unsuspend)</string>
+    <string name="btn_unsuspend_app">Unlock App</string>
     <string name="btn_unsuspending_app">Unlocking…</string>
     <string name="toast_unsuspend_success">%1$s unlocked and restored in launcher.</string>
     <string name="toast_unsuspend_failed">Failed to unlock %1$s: %2$s</string>
+    <string name="dashboard_auto_restored_toast">Auto-restored &amp; mounted %1$d app(s) from MicroSD catalog.</string>
+    <string name="dashboard_sd_discovery_title">%1$d App(s) Found on MicroSD</string>
+    <string name="dashboard_sd_discovery_desc">%1$s — tap Restore &amp; Sync to import and reconcile permissions for this ROM.</string>
+    <string name="dashboard_sd_discovery_open_apps">Open Apps</string>
 </resources>
 
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MountX</string>
-    <string name="app_description">Pengalihan penyimpanan mulus &amp; engine bind eksternal</string>
+    <string name="app_description">Pengalihan penyimpanan dan engine bind-mount langsung</string>
 
     <string name="nav_dashboard">Beranda</string>
     <string name="nav_games">Game</string>
@@ -17,15 +17,15 @@
     <string name="settings_portability_import">Impor Snapshot</string>
     <string name="settings_portability_import_dialog_title">Impor Konfigurasi Snapshot</string>
     <string name="settings_portability_import_dialog_msg">Berkas cadangan berisi %1$d aplikasi dari perangkat %2$s.</string>
-    <string name="settings_portability_merge_btn">Gabungkan (Pertahankan yang Ada)</string>
+    <string name="settings_portability_merge_btn">Gabungkan Data</string>
     <string name="settings_portability_merge_desc">Tambahkan aplikasi baru dari cadangan tanpa mengubah aplikasi yang sudah ada.</string>
-    <string name="settings_portability_replace_btn">Ganti Penuh (Pulihkan Bersih)</string>
+    <string name="settings_portability_replace_btn">Ganti Semua</string>
     <string name="settings_portability_replace_desc">Reset aplikasi dan pengaturan saat ini, lalu pulihkan utuh dari cadangan.</string>
     <string name="settings_portability_export_success">Konfigurasi snapshot berhasil diekspor.</string>
     <string name="settings_portability_import_success">Snapshot berhasil dipulihkan (%1$d aplikasi diimpor).</string>
 
     <string name="dashboard_title">MountX</string>
-    <string name="dashboard_subtitle">Manajer Penyimpanan Game</string>
+    <string name="dashboard_subtitle">Pengelola Penyimpanan Aplikasi</string>
     <string name="dashboard_root_status">Status Root</string>
     <string name="dashboard_module_status">Status Modul</string>
     <string name="dashboard_module_installed">Modul Terpasang</string>
@@ -94,13 +94,13 @@
     <string name="games_filter_all">Semua</string>
     <string name="games_filter_mounted">Ter-mount</string>
     <string name="games_filter_unmounted">Belum Mount</string>
-    <string name="games_sort_title">Urutkan Game</string>
+    <string name="games_sort_title">Urutkan Aplikasi</string>
     <string name="games_sort_size_desc">Ukuran Terbesar</string>
     <string name="games_sort_name_asc">Nama (A-Z)</string>
     <string name="games_batch_mount_all">Mount Semua</string>
     <string name="games_batch_unmount_all">Unmount Semua</string>
 
-    <string name="add_game_title">Tambah Game</string>
+    <string name="add_game_title">Tambah Aplikasi</string>
     <string name="add_game_package_hint">Nama paket (mis. com.contoh.game)</string>
     <string name="add_game_package_label">Nama Paket</string>
     <string name="add_game_name_label">Nama Tampilan</string>
@@ -118,9 +118,9 @@
     <string name="add_game_mode_files">FILES — Mount hanya subfolder /files</string>
     <string name="add_game_mode_pkg_desc">Disarankan untuk mayoritas aplikasi &amp; game (WuWa, PUBG, CapCut, peta)</string>
     <string name="add_game_mode_files_desc">Untuk aplikasi yang menyimpan database di internal (Genshin, HSR, ZZZ)</string>
-    <string name="add_game_button">Tambah Game</string>
+    <string name="add_game_button">Tambah Aplikasi</string>
     <string name="add_game_error_empty">Nama paket tidak boleh kosong.</string>
-    <string name="add_game_error_exists">Game ini sudah ada di daftar.</string>
+    <string name="add_game_error_exists">Aplikasi ini sudah ada di daftar.</string>
     <string name="manual_app_status_checking">Memverifikasi paket…</string>
     <string name="manual_app_status_detected">Aplikasi terdeteksi di perangkat</string>
     <string name="manual_app_status_not_found">Aplikasi belum terpasang di perangkat ini.</string>
@@ -269,7 +269,7 @@
     <string name="storage_title">Penyimpanan</string>
     <string name="storage_overview">Ikhtisar</string>
     <string name="storage_format">Format</string>
-    <string name="storage_backup">Backup &amp; Restore</string>
+    <string name="storage_backup">Cadangkan &amp; Pulihkan</string>
     <string name="storage_block_device">Block Device</string>
     <string name="storage_block_device_hint">mis. /dev/block/mmcblk0p3</string>
     <string name="storage_detect_devices">Deteksi Perangkat</string>
@@ -293,15 +293,15 @@
     <string name="storage_quick_actions">Aksi Partisi</string>
     <string name="storage_danger_zone">Zona Berbahaya</string>
     <string name="storage_backup_quick">Portabilitas Konfigurasi</string>
-    <string name="storage_backup_export_sub">Simpan registri game ke format JSON</string>
-    <string name="storage_backup_import_sub">Pulihkan registri game dari berkas JSON</string>
+    <string name="storage_backup_export_sub">Simpan daftar aplikasi ke JSON</string>
+    <string name="storage_backup_import_sub">Pulihkan daftar aplikasi dari JSON</string>
     <string name="storage_unmounted_hint">Mount partisi sekunder untuk mengaktifkan pengalihan data secara transparan.</string>
     <string name="storage_active_mount">Mount Aktif</string>
     <string name="storage_internal_title">Penyimpanan Internal (/data)</string>
     <string name="storage_internal_protected_badge">Terlindungi</string>
     <string name="storage_internal_protected_title">Penyimpanan Internal Terlindungi</string>
     <string name="storage_internal_protected_desc">Penyimpanan internal (/data) memuat berkas sistem inti Android dan data aplikasi pengguna. Tindakan partisi, format, dan unmount dinonaktifkan secara permanen demi keselamatan sistem.</string>
-    <string name="storage_internal_partition_name">Internal Storage (/data)</string>
+    <string name="storage_internal_partition_name">Penyimpanan Internal (/data)</string>
     <string name="storage_microsd_title">Penyimpanan Ekstensi MicroSD</string>
     <string name="storage_offloaded_summary">%1$d game dialihkan • %2$s dihemat di internal</string>
     <string name="storage_partitions_title">Disk &amp; Partisi</string>
@@ -329,7 +329,7 @@
     <string name="storage_fsck_desc">Verifikasi dan perbaiki integritas partisi saat unmounted.</string>
     <string name="storage_fsck_result_title">Hasil Pemeriksaan Sistem Berkas</string>
     <string name="storage_fsck_mounted_warning">Partisi harus di-unmount terlebih dahulu sebelum menjalankan pemeriksaan.</string>
-    <string name="storage_view_games">Lihat Game</string>
+    <string name="storage_view_games">Lihat Aplikasi</string>
 
     <!-- Visual Disk Map & Partition Wizard -->
     <string name="storage_disk_title">Disk Fisik</string>
@@ -364,7 +364,7 @@
     <string name="storage_preset_gamer_hybrid">Gamer Hybrid</string>
     <string name="storage_preset_gamer_hybrid_desc">50% exFAT untuk media &amp; PC, 50% F2FS untuk game</string>
     <string name="storage_preset_pure_game">Murni Game</string>
-    <string name="storage_preset_pure_game_desc">100% F2FS untuk kecepatan loading game maksimal</string>
+    <string name="storage_preset_pure_game_desc">100% F2FS untuk baca/tulis cepat</string>
     <string name="storage_preset_universal_media">Media (exFAT)</string>
     <string name="storage_preset_universal_media_desc">100% exFAT penyimpanan universal lintas perangkat</string>
     <string name="storage_wizard_table_type">Tabel</string>
@@ -425,7 +425,7 @@
     <string name="format_success">Partisi berhasil diformat!</string>
     <string name="format_error">Format gagal: %1$s</string>
 
-    <string name="backup_title">Backup &amp; Restore</string>
+    <string name="backup_title">Cadangkan &amp; Pulihkan</string>
     <string name="backup_config_title">Backup Konfigurasi</string>
     <string name="backup_config_desc">Ekspor daftar game dan pengaturan ke file JSON.</string>
     <string name="backup_config_export">Ekspor Konfigurasi</string>
@@ -439,6 +439,24 @@
     <string name="backup_error">Backup gagal: %1$s</string>
     <string name="restore_success">Konfigurasi berhasil di-restore!</string>
     <string name="restore_error">Restore gagal: %1$s</string>
+
+    <!-- 1-Tap ROM Migration Snapshot -->
+    <string name="rom_migration_title">Snapshot Migrasi ROM 1-Ketuk</string>
+    <string name="rom_migration_desc">Simpan salinan persis Split-APK dan data privat internal (uid/shared_prefs/login, tanpa cache) di MicroSD tanpa menyentuh file OBB/aset besar. Setelah ganti ROM, ketuk Pulihkan Semua untuk memasang ulang APK persis, memulihkan UID + label SELinux, dan bind-mount data SD tanpa unduh/verifikasi ulang.</string>
+    <string name="rom_migration_backup_all">Cadangkan Semua</string>
+    <string name="rom_migration_restore_all">Pulihkan Semua</string>
+    <string name="rom_migration_empty">Belum ada snapshot migrasi ROM tersimpan. Ketuk Cadangkan Semua untuk membuatnya.</string>
+    <string name="rom_migration_snapshot_meta">v%1$s • %2$d APK (%3$s) • Data Privat %4$s</string>
+    <string name="rom_migration_restore_one_cd">Pulihkan %1$s</string>
+    <string name="rom_migration_delete_one_cd">Hapus snapshot %1$s</string>
+    <string name="rom_migration_delete_title">Hapus Snapshot?</string>
+    <string name="rom_migration_delete_desc">Hapus cadangan Split-APK dan data privat untuk %1$s? Data game eksternal di MicroSD tidak akan dihapus.</string>
+    <string name="rom_migration_delete_confirm">Hapus</string>
+    <string name="rom_migration_backup_ok">Berhasil mencadangkan %1$d snapshot ROM.</string>
+    <string name="rom_migration_restore_ok">Berhasil memulihkan %1$d game lengkap dengan APK, data privat, dan bind-mount SD.</string>
+    <string name="rom_migration_delete_ok">Snapshot ROM untuk %1$s berhasil dihapus.</string>
+    <string name="rom_migration_partial_warn">Berhasil %1$d, %2$d kendala: %3$s</string>
+    <string name="rom_migration_error">Migrasi ROM gagal: %1$s</string>
 
     <string name="logs_title">Log</string>
     <string name="logs_empty_title">Belum Ada Log</string>
@@ -485,7 +503,7 @@
     <string name="settings_storage_config">Penyimpanan</string>
     <string name="settings_sd_base_path">Path Dasar SD</string>
     <string name="settings_sd_base_path_hint">/data/sdext2</string>
-    <string name="settings_sd_block_device">Block Device (Manual)</string>
+    <string name="settings_sd_block_device">Perangkat Blok (Manual)</string>
     <string name="settings_sd_block_device_hint">/dev/block/mmcblk0p3</string>
     <string name="settings_behavior">Perilaku</string>
     <string name="settings_auto_mount">Auto-mount saat Boot</string>
@@ -557,10 +575,10 @@
     <string name="storage_flash_maint_title">Pemeliharaan Flash Storage</string>
     <string name="storage_global_trim_btn">Global FSTRIM</string>
     <string name="storage_global_trim_desc">Bersihkan blok memori kosong di seluruh partisi untuk memulihkan kecepatan tulis.</string>
-    <string name="storage_f2fs_gc_btn">F2FS Urgent Garbage Collection</string>
+    <string name="storage_f2fs_gc_btn">Bersihkan F2FS (GC)</string>
     <string name="storage_f2fs_gc_desc">Bersihkan fragmentasi segmen kotor sebelum bermain game untuk mencegah lag spike.</string>
     <string name="storage_benchmark_title">Uji Kecepatan &amp; Latensi</string>
-    <string name="storage_benchmark_btn">Jalankan Uji Kecepatan (64 MB)</string>
+    <string name="storage_benchmark_btn">Uji Kecepatan (64 MB)</string>
     <string name="storage_benchmark_running">Menguji kecepatan storage…</string>
     <string name="storage_benchmark_speed">Kecepatan Baca</string>
     <string name="storage_benchmark_latency">Latensi Akses</string>
@@ -574,7 +592,7 @@
     <string name="storage_action_fsck_desc">Diagnosa dan perbaiki inkonsistensi metadata sistem berkas.</string>
     <string name="storage_action_trim_partition">Jalankan TRIM Partisi</string>
     <string name="storage_action_trim_partition_desc">Optimalkan blok kosong pada partisi aktif ini.</string>
-    <string name="storage_action_details">Detail Partisi &amp; Mount Flags</string>
+    <string name="storage_action_details">Detail Partisi</string>
     <string name="storage_action_details_desc">Periksa UUID, node dev, dan opsi mount kernel aktif.</string>
     <string name="storage_trim_result_title">Hasil Eksekusi TRIM</string>
     <string name="storage_status_io_ok">Optimasi I/O berhasil diterapkan</string>
@@ -643,12 +661,12 @@
     <string name="op_benchmark_step">Menguji sequential read &amp; latency pada sampel 64 MB…</string>
     <string name="op_benchmark_success_title">Uji Kecepatan Selesai</string>
     <string name="op_benchmark_error_title">Uji Kecepatan Gagal</string>
-    <string name="op_trim_title">Flash Storage TRIM</string>
+    <string name="op_trim_title">TRIM Penyimpanan Flash</string>
     <string name="op_trim_step">Mengirim sinyal fstrim ke seluruh blok memori %1$s…</string>
     <string name="op_trim_warn_title">Peringatan Struktur Filesystem</string>
     <string name="op_trim_success_title">Global TRIM Selesai</string>
     <string name="op_trim_error_title">TRIM Gagal</string>
-    <string name="op_f2fs_gc_title">F2FS Urgent GC</string>
+    <string name="op_f2fs_gc_title">Pembersihan F2FS (GC)</string>
     <string name="op_f2fs_gc_step">Menjalankan F2FS urgent garbage collection pada %1$s…</string>
     <string name="op_f2fs_gc_success_title">GC Selesai</string>
     <string name="op_f2fs_gc_error_title">GC Gagal</string>
@@ -679,10 +697,10 @@
     <!-- Pemulihan Darurat -->
     <string name="settings_emergency_title">Pemulihan Darurat</string>
     <string name="settings_emergency_desc">Pemulihan bencana: lepas paksa seluruh bind mount, reset izin penyimpanan internal, dan pulihkan SELinux.</string>
-    <string name="settings_emergency_panic_btn">Reset Panik Darurat (Unmount Total &amp; Reset Izin)</string>
+    <string name="settings_emergency_panic_btn">Reset Darurat</string>
     <string name="settings_emergency_panic_confirm_title">Reset Panik Darurat</string>
     <string name="settings_emergency_panic_confirm_msg">Tindakan ini akan melepas paksa seluruh direktori aplikasi, menutup proses terkait, dan mengembalikan izin default penyimpanan internal Android. Lanjutkan?</string>
-    <string name="settings_emergency_generate_script">Buat Skrip Pemulihan (/sdcard)</string>
+    <string name="settings_emergency_generate_script">Simpan Skrip Pemulihan</string>
     <string name="settings_emergency_script_success">Skrip pemulihan berhasil dibuat di /sdcard/MountX_Emergency_Restore.sh</string>
 
     <!-- Portabilitas MicroSD & Deteksi Cerdas -->
@@ -765,13 +783,13 @@
     <string name="gerbong_app_package_title">Paket Aplikasi</string>
     <string name="gerbong_app_package_desc">Biner APK dan native library (.so) di /data/app/.</string>
     <string name="gerbong_experimental_section">Opsi Lanjutan / Eksperimental</string>
-    <string name="gerbong_experimental_warning_title">⚠️ Peringatan Risiko Eksperimental</string>
+    <string name="gerbong_experimental_warning_title">Peringatan Risiko Eksperimental</string>
     <string name="gerbong_experimental_warning_msg">Memindahkan biner aplikasi/lib dapat memicu force close (kernel noexec/SELinux) atau error update Play Store. Fitur ini ditujukan untuk pengguna tingkat lanjut dengan partisi ext4. Risiko ditanggung sendiri sepenuhnya.</string>
     <string name="gerbong_experimental_confirm">Saya Mengerti Risikonya</string>
 
     <string name="dialog_delete_app_title">Hapus Aplikasi dari MountX</string>
     <string name="dialog_delete_app_subtitle">Pilih opsi pembersihan data untuk %1$s:</string>
-    <string name="dialog_delete_restore_btn">Pulihkan ke Internal &amp; Hapus</string>
+    <string name="dialog_delete_restore_btn">Pulihkan &amp; Hapus</string>
     <string name="dialog_delete_restore_desc">Salin kembali seluruh data MicroSD ke memori internal, perbaiki perizinan (chmod 775 &amp; restorecon -FR), lalu hapus dari MountX.</string>
     <string name="dialog_delete_unmount_btn">Lepas Mount Saja &amp; Hapus</string>
     <string name="dialog_delete_unmount_desc">Hanya unmount partisi. Data fisik tetap aman di MicroSD, lalu bersihkan entri dari MountX.</string>
@@ -852,8 +870,8 @@
     <string name="mount_external_guidance_desc">Hubungkan SSD Eksternal Type-C, Flashdisk USB OTG, atau MicroSD ke ponsel Anda, lalu ketuk \'Pindai Ulang Storage\' untuk memilih partisi eksternal.</string>
     <string name="mount_btn_move_to_disk">Pindahkan ke %1$s (%2$s)</string>
     <string name="mount_btn_move_to_partition">Pindahkan ke %1$s • %2$s (%3$s)</string>
-    <string name="mount_btn_restore_internal">Pulihkan ke Memori Internal (%1$s)</string>
-    <string name="mount_btn_restore_insufficient">Ruang memori internal HP tidak mencukupi untuk pemulihan</string>
+    <string name="mount_btn_restore_internal">Pulihkan (%1$s)</string>
+    <string name="mount_btn_restore_insufficient">Ruang internal tidak cukup</string>
     <string name="mount_btn_remove_game">Lepas dari MountX</string>
     <string name="mount_status_summary_active">Data aktif tersambung di %1$s</string>
     <string name="mount_status_summary_standby">Data tersimpan di memori internal</string>
@@ -879,7 +897,7 @@
     <string name="manage_badge_optional">Opsional</string>
     <string name="manage_badge_not_recommended">Tidak disarankan</string>
     <string name="manage_btn_manage_storage">Kelola Penyimpanan</string>
-    <string name="manage_btn_restore_internal">Kembalikan ke Memori Internal</string>
+    <string name="manage_btn_restore_internal">Pulihkan ke Internal</string>
     <string name="manage_status_mounted">Ter-mount dan dapat digunakan</string>
     <string name="manage_status_internal">Di memori internal</string>
     <string name="manage_status_safe_to_move">Aman untuk dipindahkan. Tidak mempengaruhi performa game.</string>
@@ -966,7 +984,7 @@
     <string name="manage_method_auto_badge_native">Optimal</string>
     <string name="manage_method_auto_badge_container">Kontainer</string>
     <string name="manage_method_native_title">Folder Langsung (Native)</string>
-    <string name="manage_method_native_desc">Akses folder langsung dengan performa maksimal</string>
+    <string name="manage_method_native_desc">Akses folder langsung tanpa overhead container</string>
     <string name="manage_method_native_badge">EXT4 / F2FS</string>
     <string name="manage_method_container_title">Kontainer Virtual EXT4 (.img)</string>
     <string name="manage_method_container_desc">Penyimpanan loop terisolasi untuk stabilitas non-Linux</string>
@@ -1050,8 +1068,8 @@
     <string name="op_status_success">Operasi Berhasil Diselesaikan</string>
     <string name="op_copying_item">Menyalin: %1$s</string>
     <string name="op_restoring_item">Memulihkan: %1$s</string>
-    <string name="op_engine_tar">Streaming Tar Pipeline</string>
-    <string name="op_engine_cp">Direct Large-Block I/O</string>
+    <string name="op_engine_tar">Aliran Tar Langsung</string>
+    <string name="op_engine_cp">Salin Blok Besar Langsung</string>
     <string name="op_engine_label">Mesin: %1$s</string>
     <string name="op_btn_cancel">Batalkan</string>
     <string name="op_cancel_dialog_title">Batalkan Operasi?</string>
@@ -1080,7 +1098,7 @@
     <string name="migration_conflict_backup_desc">Ubah nama folder lama di tujuan menjadi cadangan .bak sebelum menyalin.</string>
     <string name="migration_confirm_btn_start_move">Lanjutkan Pemindahan</string>
     <string name="migration_confirm_btn_start_restore">Lanjutkan Pemulihan</string>
-    <string name="manage_btn_restore_internal_with_size">Kembalikan ke Internal (%1$s)</string>
+    <string name="manage_btn_restore_internal_with_size">Pulihkan (%1$s)</string>
 
     <!-- v2.2.24 Features & Enhancements -->
     <string name="game_detail_tab_info">Info Aplikasi</string>
@@ -1090,7 +1108,7 @@
     <string name="module_status_not_installed_desc">Modul Magisk/KernelSU MountX diperlukan untuk persistensi saat booting dan isolasi namespace kaitan.</string>
     <string name="module_status_disabled_desc">Modul MountX terdeteksi namun dalam status nonaktif di root manager perangkat Anda.</string>
     <string name="module_root_solution_detected">Lingkungan Root Terdeteksi</string>
-    <string name="module_action_auto_install_title">Pasang Otomatis (Flash via Root)</string>
+    <string name="module_action_auto_install_title">Pasang via Root</string>
     <string name="module_action_auto_install_desc">Memasang dan mengaktifkan modul langsung melalui root tanpa perlu flash manual.</string>
     <string name="module_action_enable_title">Aktifkan Kembali Modul</string>
     <string name="module_action_enable_desc">Menghapus penanda nonaktif agar modul langsung aktif kembali.</string>
@@ -1157,7 +1175,7 @@
     <!-- Peringatan Kesehatan & Hardware I/O Error MicroSD -->
     <string name="notif_disk_error_title">Gangguan Hardware MicroSD Terdeteksi</string>
     <string name="notif_disk_error_desc">MicroSD mengalami error I/O atau pemutusan daya. Kaitan dinonaktifkan demi mencegah game macet.</string>
-    <string name="notif_active_status_title_error">⚠️ Error Disk: MicroSD Tidak Merespons</string>
+    <string name="notif_active_status_title_error">Error Disk: MicroSD Tidak Merespons</string>
     <string name="notif_active_status_error_summary">Error I/O hardware terdeteksi · Kaitan dinonaktifkan</string>
     <string name="dashboard_disk_error_title">Masalah Kartu MicroSD (Hardware I/O Error)</string>
     <string name="dashboard_disk_error_desc">Sistem mendeteksi error baca/tulis kritis pada kartu MicroSD (msdc power-off / CRC timeout). Game berisiko blank screen atau hang jika dibuka.</string>
@@ -1353,7 +1371,7 @@
     <string name="file_picker_empty_dir">(Direktori kosong atau tidak ada subfolder)</string>
     <string name="file_picker_parent_desc">Induk</string>
     <string name="file_picker_parent_item">.. (Kembali ke folder induk)</string>
-    <string name="file_picker_kernel_fs_blocked">⚠️ Virtual Kernel Filesystem dilarang untuk mounting</string>
+    <string name="file_picker_kernel_fs_blocked">Sistem berkas kernel virtual dilarang di-mount</string>
     <string name="file_picker_select_high_risk">Pilih (Risiko Tinggi)</string>
     <string name="file_picker_select_folder">Pilih Folder Ini</string>
     <string name="file_picker_system_risk_title">Peringatan Risiko Sistem</string>
@@ -1541,9 +1559,9 @@
     <string name="reconciling_permissions">Menyelaraskan izin data…</string>
     <string name="toast_reconcile_success">Izin penyimpanan dan konteks SELinux berhasil disinkronkan (UID %1$s).</string>
     <string name="toast_reconcile_failed">Gagal menyelaraskan izin data: %1$s</string>
-    <string name="category_preset_optimal">⚡ Cepat &amp; Aman</string>
-    <string name="category_preset_optimal_desc">Data + OBB + Cache (membiarkan APK &amp; Lib di internal flash demi performa maksimal)</string>
-    <string name="category_preset_all">📦 Pilih Semua</string>
+    <string name="category_preset_optimal">Cepat &amp; Aman</string>
+    <string name="category_preset_optimal_desc">Data + OBB + Cache (APK &amp; Lib tetap di internal agar lebih cepat)</string>
+    <string name="category_preset_all">Pilih Semua</string>
     <string name="category_preset_deselect">Hapus Pilihan</string>
     <string name="btn_clean_all_cache">Bersihkan Seluruh Cache</string>
     <string name="dialog_clean_all_cache_title">Bersihkan Seluruh Cache Aplikasi</string>
@@ -1555,8 +1573,8 @@
     <string name="root_temproot">TempRoot (Mode RAM)</string>
     <string name="dashboard_temproot_banner_title">TempRoot Aktif (Mode Aman RAM)</string>
     <string name="dashboard_temproot_banner_desc">Bebas risiko bootloop dan deteksi m-banking. Seluruh toolchain dan mount berjalan murni di memori RAM tanpa mengubah partisi sistem.</string>
-    <string name="dashboard_temproot_btn_mount_all">⚡ Hubungkan Semua (Mount)</string>
-    <string name="notif_unmounted_warning_title">⚠️ MountX: Data Game Belum Terhubung!</string>
+    <string name="dashboard_temproot_btn_mount_all">Mount Semua Cepat</string>
+    <string name="notif_unmounted_warning_title">MountX: Data Aplikasi Terputus</string>
     <string name="notif_unmounted_warning_desc">%1$d game belum terhubung. Jalankan TempRoot &amp; ketuk Mount All sebelum bermain!</string>
     <string name="notif_unmounted_warning_big_desc">%1$d folder data game belum terhubung pasca-reboot. Agar game tidak mengunduh ulang data puluhan GB atau menimpa file, aktifkan TempRoot lalu ketuk Mount All sebelum membuka game.</string>
 
@@ -1588,10 +1606,14 @@
     <string name="badge_app_suspended">Dijeda</string>
     <string name="app_detail_suspended_title">Aplikasi Dijeda di Launcher</string>
     <string name="app_detail_suspended_desc">Aplikasi ini sedang berstatus suspended (dijeda) oleh sistem sehingga terlihat abu-abu atau tidak tersedia di launcher. Buka kuncinya sekarang agar dapat dibuka kembali.</string>
-    <string name="btn_unsuspend_app">Buka Kunci Aplikasi (Unsuspend)</string>
+    <string name="btn_unsuspend_app">Buka Kunci App</string>
     <string name="btn_unsuspending_app">Membuka kunci…</string>
     <string name="toast_unsuspend_success">%1$s berhasil dibuka kuncinya dan tersedia kembali di launcher.</string>
     <string name="toast_unsuspend_failed">Gagal membuka kunci %1$s: %2$s</string>
+    <string name="dashboard_auto_restored_toast">Berhasil memulihkan &amp; mengaitkan %1$d aplikasi dari katalog MicroSD secara otomatis.</string>
+    <string name="dashboard_sd_discovery_title">%1$d Aplikasi Ditemukan di MicroSD</string>
+    <string name="dashboard_sd_discovery_desc">%1$s — ketuk Pulihkan &amp; Sinkron untuk mengimpor serta menyelaraskan izin di ROM ini.</string>
+    <string name="dashboard_sd_discovery_open_apps">Buka Aplikasi</string>
 </resources>
 
 

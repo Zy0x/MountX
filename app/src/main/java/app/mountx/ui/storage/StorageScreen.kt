@@ -736,7 +736,9 @@ fun StorageContent(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp)
                         ) {
-                            // Right column placeholder — will be used for future content
+                            item {
+                                RomMigrationShortcutCard(onNavigateToBackup = onNavigateToBackup)
+                            }
                         }
                     }
                 } else {
@@ -755,6 +757,9 @@ fun StorageContent(
                                 isRepairingInternalStorage = isRepairingInternalStorage
                             )
                         }
+                        item {
+                            RomMigrationShortcutCard(onNavigateToBackup = onNavigateToBackup)
+                        }
                     }
                 }
             }
@@ -766,6 +771,60 @@ fun StorageContent(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RomMigrationShortcutCard(
+    onNavigateToBackup: () -> Unit
+) {
+    Card(
+        onClick = onNavigateToBackup,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RocketLaunch,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.rom_migration_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.backup_title),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -1776,7 +1835,7 @@ private fun DiskVisualMapOverviewCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
                 ) {
                     disk.partitions.forEachIndexed { idx, part ->
@@ -1784,19 +1843,20 @@ private fun DiskVisualMapOverviewCard(
                             Spacer(modifier = Modifier.width(3.dp))
                         }
 
-                        val weightFraction = (part.sizeBytes.toFloat() / totalDiskBytes.toFloat()).coerceAtLeast(0.06f)
+                        val weightFraction = (part.sizeBytes.toFloat() / totalDiskBytes.toFloat()).coerceAtLeast(0.08f)
                         val usedFraction = if (part.usedBytes > 0L) {
                             (part.usedBytes.toFloat() / part.sizeBytes.toFloat()).coerceIn(0f, 1f)
                         } else 0f
 
                         val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                         val emptyBg = if (isDark) Color(0xFF182030) else Color(0xFFE2E8F0)
+                        val healthColor = FormatUtils.getHealthColor(usedFraction)
                         val labelColor = if (isDark || usedFraction > 0.45f) Color.White else MaterialTheme.colorScheme.onSurface
 
-                        Box(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .weight(weightFraction)
-                                .fillMaxHeight()
+                                .heightIn(min = 44.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(emptyBg)
                                 .border(
@@ -1804,54 +1864,56 @@ private fun DiskVisualMapOverviewCard(
                                     RoundedCornerShape(6.dp)
                                 )
                         ) {
-                            // Inner solid used space bar with 4-tier health gradient and right edge highlight line
+                            val showSizeText = maxWidth >= 56.dp
+                            val showNameText = maxWidth >= 34.dp
+                            // Used space bar rendered beneath text with subtle bottom accent bar instead of a white slash through labels
                             if (usedFraction > 0.001f) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
+                                        .matchParentSize()
                                         .fillMaxWidth(fraction = usedFraction)
-                                        .background(
-                                            FormatUtils.getHealthColor(usedFraction)
-                                        )
-                                ) {
-                                    // Sharp white highlight divider line at used space edge
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .width(1.5.dp)
-                                            .fillMaxHeight()
-                                            .background(Color.White.copy(alpha = 0.85f))
-                                    )
-                                }
+                                        .background(healthColor.copy(alpha = if (isDark) 0.88f else 0.92f))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth(fraction = usedFraction)
+                                        .height(3.dp)
+                                        .background(Color.White.copy(alpha = 0.45f))
+                                )
                             }
 
-                            // Centered Partition Label Overlay
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = part.cleanShortName,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = labelColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = FormatUtils.formatBytes(part.sizeBytes),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = labelColor.copy(alpha = 0.85f),
-                                    maxLines = 1
-                                )
+                            if (showNameText) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = part.cleanShortName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = labelColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (showSizeText) {
+                                        Text(
+                                            text = FormatUtils.formatBytes(part.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = labelColor.copy(alpha = 0.92f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -3211,7 +3273,7 @@ private fun SingleFormatDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 if (isFormatting) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
@@ -3701,7 +3763,7 @@ private fun UnmountPartitionConfirmDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = crimsonColor, contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Eject,
@@ -3878,7 +3940,7 @@ private fun EjectDiskConfirmDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = crimsonColor, contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Eject,

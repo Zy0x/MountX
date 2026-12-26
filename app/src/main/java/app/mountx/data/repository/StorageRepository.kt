@@ -220,6 +220,17 @@ class StorageRepository @Inject constructor(
         res
     }
 
+    suspend fun autoDiscoverAndMountSdBase(
+        mountPoint: String = "/data/sdext2",
+        configuredBlockDevice: String = ""
+    ): String? = withContext(Dispatchers.IO) {
+        val mountedDev = storageManager.autoDiscoverAndMountSdBase(mountPoint, configuredBlockDevice)
+        if (mountedDev != null) {
+            invalidateCache()
+        }
+        mountedDev
+    }
+
     suspend fun unmountSdPartition(mountPoint: String = "/data/sdext2"): Result<Unit> =
         withContext(Dispatchers.IO) {
             AppLogger.info("Storage", "Unmounting SD partition from $mountPoint")

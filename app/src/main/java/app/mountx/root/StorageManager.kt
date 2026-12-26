@@ -504,7 +504,7 @@ class StorageManager(
                     done
                 done
                 chown media_rw:media_rw "$mountXBase" "$mountXBase/Android" "$mountXBase/Android/data" "$mountXBase/Android/obb" "$mountXBase/Android/media" "$mountXBase/Custom" "$mountXBase/app" "$mountXBase/lib" "$mountXBase/data" "$mountXBase/containers" 2>/dev/null
-                chmod 777 "$mountXBase" "$mountXBase/Android" "$mountXBase/Android/data" "$mountXBase/Android/obb" "$mountXBase/Android/media" "$mountXBase/Custom" "$mountXBase/app" "$mountXBase/lib" "$mountXBase/data" "$mountXBase/containers" 2>/dev/null
+                chmod 775 "$mountXBase" "$mountXBase/Android" "$mountXBase/Android/data" "$mountXBase/Android/obb" "$mountXBase/Android/media" "$mountXBase/Custom" "$mountXBase/app" "$mountXBase/lib" "$mountXBase/data" "$mountXBase/containers" 2>/dev/null
             """.trimIndent())
             AppLogger.info("StorageManager", "Ensured MountX storage structure on $sdBase")
         }
@@ -580,7 +580,7 @@ class StorageManager(
 
             // Re-apply correct ownership and permissions on MountX top structure
             RootShell.exec("chown media_rw:media_rw \"$mountXBase\" \"$mountXBase/Android\" 2>/dev/null")
-            RootShell.exec("chmod 777 \"$mountXBase\" \"$mountXBase/Android\" 2>/dev/null")
+            RootShell.exec("chmod 775 \"$mountXBase\" \"$mountXBase/Android\" 2>/dev/null")
 
             if (migratedCount > 0) {
                 AppLogger.info("StorageManager", "Successfully migrated $migratedCount legacy packages to $mountXAndroid")
@@ -600,8 +600,85 @@ class StorageManager(
         val usbDisks: Set<String>,
         val smPublicVolumes: Map<String, String>,
         val blkidMap: Map<String, Triple<String?, String?, String?>>,
-        val sysfsDisks: Map<String, HwDiskCache>
+        val sysfsDisks: Map<String, HwDiskCache>,
+        val dfUsageByPath: Map<String, Pair<Long, Long>>
     )
+
+    companion object {
+        private const val MANUAL_SD_EJECT_FLAG = "/dev/.mountx_manual_sd_eject"
+
+        internal fun sanitizeVolumeLabel(raw: String, fallback: String = "sdext2"): String {
+            val clean = raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(15)
+            return clean.ifBlank { fallback }
+        }
+
+        internal fun isProtectedSystemMount(blockDevice: String, mountLines: List<String>): Boolean {
+            val cleanTarget = blockDevice.trim().trimEnd('/')
+            if (cleanTarget.isBlank() || !cleanTarget.startsWith("/dev/block/")) return true
+            val devName = cleanTarget.substringAfterLast('/')
+            val baseDisk = when {
+                devName.startsWith("mmcblk") -> devName.substringBeforeLast("p")
+                devName.startsWith("nvme") -> devName.substringBeforeLast("p")
+                devName.startsWith("sd") -> devName.trimEnd { it.isDigit() }
+                else -> devName
+            }
+            val protectedMounts = setOf("/", "/data", "/system", "/system_ext", "/product", "/vendor", "/odm", "/metadata", "/persist", "/mnt/vendor/persist", "/cache", "/boot", "/recovery")
+            return mountLines.any { line ->
+                val cols = line.trim().split(Regex("\\s+"))
+                if (cols.size < 2) return@any false
+                val spec = cols[0].substringAfterLast('/')
+                val mnt = cols[1].trimEnd('/').ifBlank { "/" }
+                val matchesDisk = spec == devName ||
+                    spec == baseDisk ||
+                    (baseDisk.startsWith("mmcblk") && spec.startsWith("${baseDisk}p")) ||
+                    (baseDisk.startsWith("nvme") && spec.startsWith("${baseDisk}p")) ||
+                    (baseDisk.startsWith("sd") && Regex("^${Regex.escape(baseDisk)}\\d+$").matches(spec))
+                matchesDisk && (mnt in protectedMounts || mnt.startsWith("/system/") || mnt.startsWith("/vendor/"))
+            }
+        }
+
+        /**
+         * Parses `df -k` output lines (including wrapped 2-line filesystem/stats entries)
+         * into a map of mount point / device spec -> (usedBytes, freeBytes).
+         */
+        internal fun parseDfUsageMap(lines: List<String>): Map<String, Pair<Long, Long>> {
+            val result = mutableMapOf<String, Pair<Long, Long>>()
+            var pendingSpec: String? = null
+            for (raw in lines) {
+                val trimmed = raw.trim()
+                if (trimmed.isBlank() || trimmed.startsWith("Filesystem")) {
+                    pendingSpec = null
+                    continue
+                }
+                val cols = trimmed.split(Regex("\\s+"))
+                val normalized = if (cols.size == 1 && !cols[0].all { it.isDigit() }) {
+                    pendingSpec = cols[0]
+                    continue
+                } else if (pendingSpec != null && cols.size >= 5 && cols[0].toLongOrNull() != null) {
+                    val merged = listOf(pendingSpec) + cols
+                    pendingSpec = null
+                    merged
+                } else {
+                    pendingSpec = null
+                    cols
+                }
+                if (normalized.size >= 6) {
+                    val spec = normalized[0]
+                    val usedKb = normalized[2].toLongOrNull() ?: continue
+                    val availKb = normalized[3].toLongOrNull() ?: continue
+                    val mnt = normalized.drop(5).joinToString(" ").trim()
+                    if (mnt.startsWith("/")) {
+                        val pair = (usedKb * 1024L).coerceAtLeast(0L) to (availKb * 1024L).coerceAtLeast(0L)
+                        result[mnt] = pair
+                        if (spec.startsWith("/dev/")) {
+                            result.putIfAbsent(spec, pair)
+                        }
+                    }
+                }
+            }
+            return result
+        }
+    }
 
     /**
      * Executes a single unified compound root shell command to gather all mounts,
@@ -617,9 +694,11 @@ class StorageManager(
         val smPublicVolumes = mutableMapOf<String, String>()
         val blkidMap = mutableMapOf<String, Triple<String?, String?, String?>>()
         val sysfsDisks = mutableMapOf<String, HwDiskCache>()
+        val dfLines = mutableListOf<String>()
 
         val batchScript = """
             echo "===MOUNTS==="; cat /proc/mounts 2>/dev/null
+            echo "===DF==="; df -k 2>/dev/null
             echo "===PARTITIONS==="; cat /proc/partitions 2>/dev/null
             echo "===BLOCK_DEV==="; grep . /sys/class/block/*/dev 2>/dev/null
             echo "===REMOVABLE==="; grep . /sys/block/*/removable 2>/dev/null
@@ -688,6 +767,9 @@ class StorageManager(
                                 allMounts.add(RawMount(spec, file, vfstype))
                             }
                         }
+                    }
+                    "DF" -> {
+                        dfLines.add(trimmed)
                     }
                     "PARTITIONS" -> {
                         val parts = trimmed.split(Regex("\\s+"))
@@ -791,8 +873,50 @@ class StorageManager(
             usbDisks = usbDisks,
             smPublicVolumes = smPublicVolumes,
             blkidMap = blkidMap,
-            sysfsDisks = sysfsDisks
+            sysfsDisks = sysfsDisks,
+            dfUsageByPath = parseDfUsageMap(dfLines)
         )
+    }
+
+    /**
+     * Resolves (usedBytes, freeBytes) for a mounted external partition by consulting
+     * the root `df -k` snapshot first, then unprivileged `StatFs`, and finally a
+     * direct root `stat -f` probe when app-level StatFs hits FUSE/DAC restrictions.
+     */
+    private suspend fun resolveMountedUsageBytes(
+        dfUsageByPath: Map<String, Pair<Long, Long>>,
+        candidatePaths: List<String>,
+        fallbackDevicePath: String? = null
+    ): Pair<Long, Long> {
+        for (p in candidatePaths) {
+            dfUsageByPath[p]?.let { if (it.first + it.second > 0L) return it }
+        }
+        if (!fallbackDevicePath.isNullOrBlank()) {
+            dfUsageByPath[fallbackDevicePath]?.let { if (it.first + it.second > 0L) return it }
+        }
+        for (p in candidatePaths) {
+            try {
+                val stat = android.os.StatFs(p)
+                val total = stat.blockCountLong * stat.blockSizeLong
+                val free = stat.availableBlocksLong * stat.blockSizeLong
+                val used = (total - free).coerceAtLeast(0L)
+                if (total > 0L) return used to free
+            } catch (_: Exception) {}
+        }
+        val probePath = candidatePaths.firstOrNull { it.isNotBlank() } ?: return 0L to 0L
+        val statRes = RootShell.exec("stat -f -c %s:%b:%a \"$probePath\" 2>/dev/null")
+        val parts = statRes.output.trim().split(":")
+        if (parts.size >= 3) {
+            val bs = parts[0].toLongOrNull() ?: 0L
+            val blocks = parts[1].toLongOrNull() ?: 0L
+            val avail = parts[2].toLongOrNull() ?: 0L
+            val total = blocks * bs
+            val free = avail * bs
+            if (total > 0L) {
+                return (total - free).coerceAtLeast(0L) to free
+            }
+        }
+        return 0L to 0L
     }
 
     /**
@@ -962,20 +1086,21 @@ class StorageManager(
             val isLinuxFs = fsType.equals("f2fs", ignoreCase = true) || fsType.equals("ext4", ignoreCase = true)
             val isSuitable = isTargetMount || (isRemovable && (isLinuxFs || isPortableMount || (partNum >= 2 && !isMounted)))
 
-            // Instantly compute used & free bytes via canonical mount point and StatFs
+            // Compute used & free bytes via root df -k snapshot, StatFs fallback, or root stat -f
             var usedBytes = 0L
             var freeBytes = 0L
             if (isMounted && canonicalMountPoint != null) {
-                try {
-                    val stat = android.os.StatFs(canonicalMountPoint)
-                    val total = stat.blockCountLong * stat.blockSizeLong
-                    val free = stat.availableBlocksLong * stat.blockSizeLong
-                    val used = (total - free).coerceAtLeast(0L)
-                    if (total > 0L) {
-                        usedBytes = used
-                        freeBytes = free
+                val dfCandidates = buildList {
+                    add(canonicalMountPoint)
+                    matchingMounts.forEach { add(it.file) }
+                    if (!uuid.isNullOrBlank()) {
+                        add("/mnt/media_rw/$uuid")
+                        add("/storage/$uuid")
                     }
-                } catch (_: Exception) {}
+                }.distinct()
+                val (u, f) = resolveMountedUsageBytes(probe.dfUsageByPath, dfCandidates, path)
+                usedBytes = u
+                freeBytes = f
             }
 
             partitionItems.add(
@@ -1067,16 +1192,19 @@ class StorageManager(
             val label = blkidMap[devPath]?.second ?: blkidMap[devName]?.second
             val uuid = blkidMap[devPath]?.third ?: blkidMap[devName]?.third ?: mntUuid
 
-            var totalBytes = 0L
-            var usedBytes = 0L
-            var freeBytes = 0L
-
-            try {
-                val stat = android.os.StatFs(mntPath)
-                totalBytes = stat.blockCountLong * stat.blockSizeLong
-                freeBytes = stat.availableBlocksLong * stat.blockSizeLong
-                usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
-            } catch (_: Exception) {}
+            val dfCandidates = buildList {
+                add(mntPath)
+                if (mntUuid.isNotBlank()) add("/mnt/media_rw/$mntUuid")
+                allMounts.filter { it.file.contains(mntUuid) }.forEach { add(it.file) }
+            }.distinct()
+            val (usedBytes, freeBytes) = resolveMountedUsageBytes(probe.dfUsageByPath, dfCandidates, devPath)
+            var totalBytes = usedBytes + freeBytes
+            if (totalBytes <= 0L) {
+                try {
+                    val stat = android.os.StatFs(mntPath)
+                    totalBytes = stat.blockCountLong * stat.blockSizeLong
+                } catch (_: Exception) {}
+            }
 
             partitionItems.add(
                 PartitionInfo(
@@ -1161,10 +1289,11 @@ class StorageManager(
             }
 
             val totalUsedBytes = diskPartitions.sumOf { it.usedBytes }
-            val totalFreeBytes = if (totalSizeBytes > totalUsedBytes) {
-                (totalSizeBytes - totalUsedBytes).coerceAtLeast(0L)
-            } else {
-                diskPartitions.sumOf { it.freeBytes }
+            val mountedFreeBytes = diskPartitions.filter { it.isMounted }.sumOf { it.freeBytes }
+            val totalFreeBytes = when {
+                mountedFreeBytes > 0L -> mountedFreeBytes
+                diskPartitions.isEmpty() && totalSizeBytes > 0L -> (totalSizeBytes - totalUsedBytes).coerceAtLeast(0L)
+                else -> 0L
             }
 
             val vendorDisplayName = when {
@@ -1534,7 +1663,13 @@ class StorageManager(
             // Probe kernel filesystem capabilities and SELinux environment
             val procFs = RootShell.execForOutput("cat /proc/filesystems 2>/dev/null")
             val hasSdcardfs = procFs.contains("sdcardfs")
-            val mountContext = if (hasSdcardfs) "context=u:object_r:sdcardfs:s0" else "context=u:object_r:fuse:s0"
+            val mountContext = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                "defcontext=u:object_r:media_rw_data_file:s0"
+            } else if (hasSdcardfs) {
+                "context=u:object_r:sdcardfs:s0"
+            } else {
+                "context=u:object_r:fuse:s0"
+            }
             val hasNtfs3 = procFs.contains("ntfs3")
 
             // Reuse existing superblock via bind mount if targetDev is already mounted elsewhere (avoids SELinux superblock context conflict)
@@ -1609,10 +1744,91 @@ class StorageManager(
             if (!RootShell.isMountpoint(effectiveMountPoint)) {
                 error("Failed to mount $targetDev to $effectiveMountPoint: ${res.stderr.joinToString("\n")}")
             }
+            RootShell.exec("rm -f $MANUAL_SD_EJECT_FLAG 2>/dev/null || true")
             RootShell.exec("${RootShell.makeRprivateCmd(effectiveMountPoint)}")
             ToolchainManager.optimizeBlockDeviceQueue(targetDev)
             Unit
         }
+    }
+
+    /**
+     * Automatically resolves and mounts an existing MountX external partition (F2FS/EXT4)
+     * when `sdBase` is not mounted yet (such as after a fresh ROM/APK install), unless
+     * the user explicitly unmounted it in this boot session.
+     *
+     * @return The resolved/mounted block device path, or null if none could be mounted.
+     */
+    suspend fun autoDiscoverAndMountSdBase(
+        sdBase: String = "/data/sdext2",
+        configuredBlockDevice: String = ""
+    ): String? = withContext(Dispatchers.IO) {
+        val isTempRoot = RootDetector.cachedInfo?.rootSolution == app.mountx.data.model.RootSolution.TEMPROOT
+        val effectiveMountPoint = if (isTempRoot && sdBase == "/data/sdext2") {
+            "/dev/mountx/sdext2"
+        } else {
+            sdBase
+        }
+
+        if (RootShell.isMountpoint(effectiveMountPoint)) {
+            val activeDev = RootShell.execForOutput(
+                "awk -v t=\"$effectiveMountPoint\" '\$2 == t { print \$1; exit }' /proc/mounts 2>/dev/null"
+            ).trim()
+            return@withContext activeDev.ifBlank { configuredBlockDevice.ifBlank { null } }
+        }
+
+        if (RootShell.exists(MANUAL_SD_EJECT_FLAG)) {
+            return@withContext null
+        }
+
+        val cleanConfigured = configuredBlockDevice.trim()
+        if (cleanConfigured.isNotBlank() && RootShell.exists(cleanConfigured)) {
+            val res = mountSdPartition(cleanConfigured, sdBase)
+            return@withContext if (res.isSuccess) cleanConfigured else null
+        }
+
+        val partitions = detectPartitions(effectiveMountPoint)
+        val candidates = partitions.filter { p ->
+            !p.isMounted &&
+                (p.fsType.equals("f2fs", ignoreCase = true) || p.fsType.equals("ext4", ignoreCase = true)) &&
+                p.sizeBytes >= 256L * 1024L * 1024L &&
+                RootShell.exists(p.path)
+        }
+        if (candidates.isEmpty()) return@withContext null
+
+        val chosen = if (candidates.size == 1) {
+            candidates.first()
+        } else {
+            candidates.firstOrNull { p ->
+                val probeDir = "/dev/.mountx_probe_cand"
+                val hasMountx = RootShell.execScript(
+                    """
+                    mkdir -p "$probeDir" 2>/dev/null
+                    umount -l "$probeDir" 2>/dev/null || true
+                    hit=0
+                    if mount -t "${p.fsType.lowercase()}" -o ro "${p.path}" "$probeDir" 2>/dev/null; then
+                      if [ -d "$probeDir/MountX" ] || [ -f "$probeDir/.mountx/catalog.json" ]; then
+                        hit=1
+                      fi
+                      umount "$probeDir" 2>/dev/null || umount -l "$probeDir" 2>/dev/null || true
+                    fi
+                    rmdir "$probeDir" 2>/dev/null || true
+                    exit ${'$'}([ "${'$'}hit" -eq 1 ] && echo 0 || echo 1)
+                    """.trimIndent()
+                ).isSuccess
+                hasMountx
+            } ?: candidates
+                .sortedWith(
+                    compareByDescending<PartitionInfo> { it.fsType.equals("f2fs", ignoreCase = true) }
+                        .thenByDescending { it.sizeBytes }
+                ).first()
+        }
+
+        val targetFs = when {
+            chosen.fsType.equals("ext4", ignoreCase = true) -> FilesystemType.EXT4
+            else -> FilesystemType.F2FS
+        }
+        val mountRes = mountSdPartition(chosen.path, sdBase, targetFs)
+        if (mountRes.isSuccess) chosen.path else null
     }
 
     /**
@@ -1716,6 +1932,7 @@ __MX_SM_DETACH__
     suspend fun unmountSdPartition(mountPoint: String = "/data/sdext2"): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                RootShell.exec("touch $MANUAL_SD_EJECT_FLAG 2>/dev/null || true")
                 unmountBlockSafely(blockDevice = null, mountPoint = mountPoint)
                 if (RootShell.isMountpoint(mountPoint)) {
                     val res = RootShell.exec("umount \"$mountPoint\" 2>/dev/null || umount -l \"$mountPoint\" 2>/dev/null")
@@ -2064,6 +2281,21 @@ __MX_SM_DETACH__
             ?: detectAllDisks(targetMountPoint).firstOrNull()
     }
 
+    private suspend fun assertRemovableExternalTarget(blockPath: String) {
+        val clean = blockPath.trim().trimEnd('/')
+        if (!clean.startsWith("/dev/block/") || clean.contains("..") || clean.any { it.isWhitespace() || it in setOf('"', '\'', '`', '$', ';', '&', '|') }) {
+            error("Invalid block device path: $blockPath")
+        }
+        val resolved = RootShell.execForOutput("readlink -f \"$clean\" 2>/dev/null").trim().ifBlank { clean }
+        if (!resolved.startsWith("/dev/block/") || resolved.contains("..")) {
+            error("Resolved block device path is invalid: $resolved")
+        }
+        val mounts = RootShell.exec("cat /proc/mounts 2>/dev/null").stdout
+        if (isProtectedSystemMount(clean, mounts) || isProtectedSystemMount(resolved, mounts)) {
+            error("Refusing destructive operation on protected internal/system block device: $clean ($resolved)")
+        }
+    }
+
     /**
      * Format a block partition with a chosen filesystem.
      * CAUTION: Destructive operation.
@@ -2074,8 +2306,9 @@ __MX_SM_DETACH__
         label: String = "sdext2"
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            // 1. Comprehensive unmount of all mountpoints referencing this block device
-            // 1. Safely unmount any active mountpoints on this block device deepest-first (no -f)
+            assertRemovableExternalTarget(blockDevice)
+            val safeLabel = sanitizeVolumeLabel(label)
+            // 1. Safely unmount all active mountpoints referencing this block device deepest-first (no -f)
             unmountBlockSafely(blockDevice = blockDevice, mountPoint = null)
 
             // 2. Kill any processes keeping open handles on the block device
@@ -2091,11 +2324,11 @@ __MX_SM_DETACH__
             delay(250)
 
             val cmd = when (fsType) {
-                FilesystemType.F2FS -> "(make_f2fs -O extra_attr,compression -l \"$label\" -f \"$blockDevice\" 2>&1 || make_f2fs -l \"$label\" -f \"$blockDevice\" 2>&1 || mkfs.f2fs -l \"$label\" -f \"$blockDevice\" 2>&1)"
-                FilesystemType.EXT4 -> "mke2fs -t ext4 -b 4096 -m 0 -L \"$label\" -F \"$blockDevice\" 2>&1 || mkfs.ext4 -m 0 -L \"$label\" -F \"$blockDevice\" 2>&1 || busybox mke2fs -m 0 -L \"$label\" -F \"$blockDevice\" 2>&1"
-                FilesystemType.FAT32 -> "newfs_msdos -F 32 -L \"$label\" \"$blockDevice\" 2>&1 || mkfs.vfat -F 32 -n \"$label\" \"$blockDevice\" 2>&1 || busybox mkfs.vfat -F 32 -n \"$label\" \"$blockDevice\" 2>&1"
-                FilesystemType.EXFAT -> "mkfs.exfat -n \"$label\" \"$blockDevice\" 2>&1 || newfs_msdos -F 32 -L \"$label\" \"$blockDevice\" 2>&1"
-                FilesystemType.NTFS -> "mkfs.ntfs -f -L \"$label\" \"$blockDevice\" 2>&1"
+                FilesystemType.F2FS -> "(make_f2fs -O extra_attr,compression -l \"$safeLabel\" -f \"$blockDevice\" 2>&1 || make_f2fs -l \"$safeLabel\" -f \"$blockDevice\" 2>&1 || mkfs.f2fs -l \"$safeLabel\" -f \"$blockDevice\" 2>&1)"
+                FilesystemType.EXT4 -> "mke2fs -t ext4 -b 4096 -m 0 -L \"$safeLabel\" -F \"$blockDevice\" 2>&1 || mkfs.ext4 -m 0 -L \"$safeLabel\" -F \"$blockDevice\" 2>&1 || busybox mke2fs -m 0 -L \"$safeLabel\" -F \"$blockDevice\" 2>&1"
+                FilesystemType.FAT32 -> "newfs_msdos -F 32 -L \"$safeLabel\" \"$blockDevice\" 2>&1 || mkfs.vfat -F 32 -n \"$safeLabel\" \"$blockDevice\" 2>&1 || busybox mkfs.vfat -F 32 -n \"$safeLabel\" \"$blockDevice\" 2>&1"
+                FilesystemType.EXFAT -> "mkfs.exfat -n \"$safeLabel\" \"$blockDevice\" 2>&1 || newfs_msdos -F 32 -L \"$safeLabel\" \"$blockDevice\" 2>&1"
+                FilesystemType.NTFS -> "mkfs.ntfs -f -L \"$safeLabel\" \"$blockDevice\" 2>&1"
             }
 
             val res = RootShell.exec(cmd)
@@ -2116,10 +2349,16 @@ __MX_SM_DETACH__
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (partitions.isEmpty()) error(getAppContext().getString(R.string.storage_err_no_partitions_in_scheme))
+            assertRemovableExternalTarget(diskPath)
 
-            // 1. Safely unmount all partitions currently mounted on this disk (no -f)
+            // 1. Safely unmount all partitions currently mounted on this disk using exact device matching (no substring collision, no -f)
             val diskName = diskPath.substringAfterLast('/')
-            val mountsRes = RootShell.exec("awk -v d=\"$diskName\" '{p=\$5; gsub(/\\\\040/,\" \",p); if (index(\$0, d) > 0) print length(p), p}' /proc/1/mountinfo /proc/mounts 2>/dev/null | sort -rn -k1,1 | cut -d' ' -f2-")
+            val mountsRes = RootShell.exec(
+                "awk -F ' - ' -v d=\"/dev/block/$diskName\" -v dp=\"/dev/block/${diskName}p\" " +
+                    "'{split(\$1,L,\" \"); split(\$2,R,\" \"); dev=R[2]; m=L[5]; gsub(/\\\\040/,\" \",m); " +
+                    "if (dev == d || index(dev, dp) == 1 || (d ~ /\\/sd[a-z]+$/ && dev ~ \"^\" d \"[0-9]+$\")) print length(m), m}' " +
+                    "/proc/1/mountinfo 2>/dev/null | sort -rn -k1,1 | cut -d' ' -f2- | awk '!seen[\$0]++'"
+            )
             MountManager.unmountSafeAcrossNamespaces(mountsRes.stdout.map { it.trim() }.filter { it.isNotBlank() })
 
             // 2. Wipe existing partition table signatures
@@ -3539,8 +3778,6 @@ __MX_SM_DETACH__
             // Deep Package Suspension: freeze and terminate app to prevent background file locks, jobs, and alarms
             RootShell.exec("pm suspend \"$packageName\" 2>/dev/null")
             RootShell.exec("am force-stop \"$packageName\" 2>/dev/null")
-            RootShell.exec("pkill -9 -f \"$packageName\" 2>/dev/null || true")
-            RootShell.exec("killall -9 \"$packageName\" 2>/dev/null || true")
 
             try {
                 val uid = RootShell.exec(
@@ -3789,8 +4026,6 @@ __MX_SM_DETACH__
                 // Ensure target package is always unsuspended and cleanly force-stopped
                 RootShell.exec("pm unsuspend \"$packageName\" 2>/dev/null")
                 RootShell.exec("am force-stop \"$packageName\" 2>/dev/null")
-                RootShell.exec("pkill -9 -f \"$packageName\" 2>/dev/null || true")
-                RootShell.exec("killall -9 \"$packageName\" 2>/dev/null || true")
             }
         }.onFailure { err ->
             onProgress?.invoke(
@@ -3929,8 +4164,6 @@ __MX_SM_DETACH__
             // Deep Package Suspension: freeze and terminate app to prevent background file locks, jobs, and alarms
             RootShell.exec("pm suspend \"$packageName\" 2>/dev/null")
             RootShell.exec("am force-stop \"$packageName\" 2>/dev/null")
-            RootShell.exec("pkill -9 -f \"$packageName\" 2>/dev/null || true")
-            RootShell.exec("killall -9 \"$packageName\" 2>/dev/null || true")
 
             try {
                 val uid = RootShell.exec(
@@ -4151,8 +4384,6 @@ __MX_SM_DETACH__
                 // Ensure target package is always unsuspended and cleanly force-stopped
                 RootShell.exec("pm unsuspend \"$packageName\" 2>/dev/null")
                 RootShell.exec("am force-stop \"$packageName\" 2>/dev/null")
-                RootShell.exec("pkill -9 -f \"$packageName\" 2>/dev/null || true")
-                RootShell.exec("killall -9 \"$packageName\" 2>/dev/null || true")
             }
         }.onFailure { err ->
             onProgress?.invoke(

@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Bolt
@@ -184,6 +187,8 @@ fun DashboardScreen(
     val appUpdateStatusText by viewModel.appUpdateStatusText.collectAsState()
     val isSyncingModule by viewModel.isSyncingModule.collectAsState()
     val moduleSyncToast by viewModel.moduleSyncToast.collectAsState()
+    val discoveredSdGames by viewModel.discoveredSdGames.collectAsState()
+    val isRestoringDiscovered by viewModel.isRestoringDiscovered.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(moduleSyncToast) {
@@ -252,6 +257,10 @@ fun DashboardScreen(
         isSyncingModule = isSyncingModule,
         onSyncOutdatedModuleClick = { viewModel.syncOutdatedModule() },
         onUpdateOutdatedAppClick = { viewModel.openAppUpdateCheck() },
+        onModuleInstalledOrEnabled = { viewModel.onModuleInstalledOrEnabled() },
+        discoveredSdGames = discoveredSdGames,
+        isRestoringDiscovered = isRestoringDiscovered,
+        onRestoreAllDiscoveredSdApps = { viewModel.restoreAllDiscoveredSdApps() },
         modifier = modifier
     )
 
@@ -318,6 +327,10 @@ fun DashboardContent(
     isSyncingModule: Boolean = false,
     onSyncOutdatedModuleClick: () -> Unit = {},
     onUpdateOutdatedAppClick: () -> Unit = {},
+    onModuleInstalledOrEnabled: () -> Unit = onRefresh,
+    discoveredSdGames: List<app.mountx.data.catalog.DiscoveredGame> = emptyList(),
+    isRestoringDiscovered: Boolean = false,
+    onRestoreAllDiscoveredSdApps: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
@@ -382,6 +395,14 @@ fun DashboardContent(
                             onDiagnoseClick = onNavigateToStorage,
                             onCheckRootClick = onRefresh,
                             onQuickMountAllClick = onMountAll
+                        )
+                    }
+                    item {
+                        DashboardSdMigrationCard(
+                            discoveredGames = discoveredSdGames,
+                            isRestoring = isRestoringDiscovered,
+                            onRestoreAll = onRestoreAllDiscoveredSdApps,
+                            onOpenApps = onNavigateToGames
                         )
                     }
                     item {
@@ -462,6 +483,14 @@ fun DashboardContent(
                     )
                 }
                 item {
+                    DashboardSdMigrationCard(
+                        discoveredGames = discoveredSdGames,
+                        isRestoring = isRestoringDiscovered,
+                        onRestoreAll = onRestoreAllDiscoveredSdApps,
+                        onOpenApps = onNavigateToGames
+                    )
+                }
+                item {
                     SmartSpaceAdvisoryBanner(
                         internalStorage = internalStorageInfo,
                         games = games,
@@ -524,9 +553,7 @@ fun DashboardContent(
         if (showModuleInstallDialog) {
             ModuleInstallDialog(
                 onDismiss = { showModuleInstallDialog = false },
-                onModuleInstalledOrEnabled = {
-                    onRefresh()
-                }
+                onModuleInstalledOrEnabled = onModuleInstalledOrEnabled
             )
         }
 
@@ -667,7 +694,7 @@ private fun SleekCompactHeader(
                     color = ledGlow,
                     border = BorderStroke(1.dp, ledColor.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .height(30.dp)
+                        .heightIn(min = 44.dp)
                         .clickable { onRefresh() }
                 ) {
                     Row(
@@ -1074,7 +1101,7 @@ private fun ContextualAlertBanner(
                             colors = ButtonDefaults.buttonColors(containerColor = warnColor),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Extension,
@@ -1161,7 +1188,7 @@ private fun ContextualAlertBanner(
                             colors = ButtonDefaults.buttonColors(containerColor = warnColor),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             if (isSyncingModule && isModuleOlder) {
                                 CircularProgressIndicator(
@@ -1292,7 +1319,7 @@ private fun SmartSpaceAdvisoryBanner(
                 colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(
                     text = stringResource(R.string.dashboard_space_advisory_action),
@@ -1620,7 +1647,7 @@ private fun SmartMasterControlCard(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp),
+                            .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = buttonIndigo,
@@ -2013,17 +2040,23 @@ private fun DiskTelemetryRow(
             }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = if (totalBytes > 0) stringResource(R.string.dashboard_free_of_total_format, FormatUtils.formatBytes(freeBytes), FormatUtils.formatBytes(totalBytes)) else "-",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -2043,19 +2076,132 @@ private fun DiskTelemetryRow(
                 )
             }
             Spacer(modifier = Modifier.height(3.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = subLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = if (totalBytes > 0) "${(usedRatio * 100).toInt()}%" else "—",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                     color = FormatUtils.getHealthColor(usedRatio)
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DashboardSdMigrationCard(
+    discoveredGames: List<app.mountx.data.catalog.DiscoveredGame>,
+    isRestoring: Boolean,
+    onRestoreAll: () -> Unit,
+    onOpenApps: () -> Unit
+) {
+    if (discoveredGames.isEmpty()) return
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accentEmerald = if (isDark) CyberEmerald else ForestGreenLight
+    val previewNames = discoveredGames.take(3).joinToString(", ") { it.displayName } +
+        if (discoveredGames.size > 3) " +${discoveredGames.size - 3}" else ""
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accentEmerald.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = accentEmerald.copy(alpha = 0.16f),
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.SdCard,
+                            contentDescription = null,
+                            tint = accentEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.dashboard_sd_discovery_title, discoveredGames.size),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        color = accentEmerald
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.dashboard_sd_discovery_desc, previewNames),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenApps,
+                    enabled = !isRestoring,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 36.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.dashboard_sd_discovery_open_apps),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                Button(
+                    onClick = onRestoreAll,
+                    enabled = !isRestoring,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentEmerald,
+                        contentColor = if (isDark) Color.Black else Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 36.dp)
+                ) {
+                    if (isRestoring) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                            color = if (isDark) Color.Black else Color.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = null,
+                            tint = if (isDark) Color.Black else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.portability_btn_restore),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                        color = if (isDark) Color.Black else Color.White
+                    )
+                }
             }
         }
     }
@@ -2448,7 +2594,7 @@ private fun NamespaceVerificationBottomSheet(
                 OutlinedButton(
                     onClick = onRecalculateSizes,
                     enabled = !isRecalculating,
-                    modifier = Modifier.weight(1f).height(38.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(
@@ -2472,7 +2618,7 @@ private fun NamespaceVerificationBottomSheet(
 
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f).height(38.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(

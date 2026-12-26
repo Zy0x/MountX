@@ -54,7 +54,8 @@ data class DiscoveredGame(
     val canaryPresent: Boolean = false,
     val mountPoints: List<MountPointConfig> = emptyList(),
     val needsRestructure: Boolean = false,
-    val originalPath: String? = null
+    val originalPath: String? = null,
+    val isEnabledInCatalog: Boolean = true
 )
 
 /**
@@ -72,6 +73,10 @@ class DiskCatalogManager @Inject constructor(
         const val CATALOG_FILE = "catalog.json"
         const val CATALOG_TMP_FILE = "catalog.json.tmp"
         const val CANARY_FILE = ".mountx_canary"
+        const val ROM_SNAPSHOTS_DIR = ".mountx/rom_snapshots"
+        const val SNAPSHOT_META_FILE = "snapshot.json"
+        const val SNAPSHOT_APK_DIR = "apk"
+        const val SNAPSHOT_DATA_ARCHIVE = "private_data.tar.gz"
     }
 
     /**
@@ -287,13 +292,14 @@ class DiskCatalogManager @Inject constructor(
                     source = DiscoverySource.CATALOG_ENTRY,
                     isInstalledOnDevice = isInstalled,
                     isAlreadyRegistered = isRegistered,
-                    hasDataOnSd = hasModernData || hasLegacyData || hasPrivData || hasApkBackup,
+                    hasDataOnSd = hasModernData || hasLegacyData || hasPrivData || hasApkBackup || hasCustomMountPoints,
                     hasObbOnSd = hasModernObb || hasLegacyObb,
                     sizeBytes = cg.lastKnownSizeBytes,
                     canaryPresent = canary,
                     mountPoints = cg.mountPoints,
                     needsRestructure = needsRestructure,
-                    originalPath = originalPath
+                    originalPath = originalPath,
+                    isEnabledInCatalog = cg.isEnabled
                 )
             }
 
@@ -466,7 +472,7 @@ class DiskCatalogManager @Inject constructor(
             val isInstalled = installedApps.containsKey(cleanPkg)
             val isRegistered = registeredPackages.contains(cleanPkg)
             val canary = RootShell.exists("$dataPath/$CANARY_FILE") || RootShell.exists("$privDir/$CANARY_FILE")
-            val totalKb = if (existingPathsToSize.isNotEmpty()) {
+            val totalKb = if (!isRegistered && existingPathsToSize.isNotEmpty()) {
                 val arg = existingPathsToSize.joinToString(" ") { "\"$it\"" }
                 RootShell.execForOutput("du -sk $arg 2>/dev/null").lines().sumOf { line ->
                     line.trim().split(Regex("\\s+")).firstOrNull()?.toLongOrNull() ?: 0L
@@ -704,7 +710,10 @@ class DiskCatalogManager @Inject constructor(
      */
     suspend fun deleteDiscoveredGame(sdBase: String, game: DiscoveredGame): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val pkg = game.packageName
+            val pkg = game.packageName.trim()
+            require(pkg.isNotBlank() && !pkg.contains("..") && Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$").matches(pkg)) {
+                "Invalid package identifier: $pkg"
+            }
             RootShell.exec("am force-stop \"$pkg\" 2>/dev/null")
 
             // Remove standard and legacy paths on MicroSD
@@ -713,12 +722,24 @@ class DiskCatalogManager @Inject constructor(
             RootShell.exec("rm -f \"$sdBase/.mountx/containers/${pkg}_data.img\" \"$sdBase/.mountx/containers/${pkg}_cache.img\" \"$sdBase/.mountx/containers/${pkg}_apk.img\" \"$sdBase/.mountx/containers/${pkg}_lib.img\" 2>/dev/null")
             RootShell.exec("rm -rf \"$sdBase/Android/data/$pkg\" \"$sdBase/Android/obb/$pkg\" \"$sdBase/Android/media/$pkg\" 2>/dev/null")
 
-            if (!game.originalPath.isNullOrBlank() && game.originalPath != "/" && game.originalPath != sdBase) {
+            fun isSafeSdSubpath(path: String?): Boolean {
+                if (path.isNullOrBlank()) return false
+                val clean = path.trimEnd('/')
+                if (clean.contains("..") || clean in setOf("/", "/data", "/data/media", "/data/media/0", "/storage", "/storage/emulated", "/storage/emulated/0", "/mnt", "/mnt/media_rw", "/system", "/vendor")) {
+                    return false
+                }
+                val cleanBase = sdBase.trimEnd('/')
+                if (clean == cleanBase) return false
+                return clean.startsWith("$cleanBase/") ||
+                    Regex("^/mnt/media_rw/[^/]+/.+").matches(clean)
+            }
+
+            if (isSafeSdSubpath(game.originalPath)) {
                 RootShell.exec("rm -rf \"${game.originalPath}\" 2>/dev/null")
             }
 
             for (mp in game.mountPoints) {
-                if (mp.sourcePath.isNotBlank() && mp.sourcePath != "/" && mp.sourcePath != sdBase) {
+                if (isSafeSdSubpath(mp.sourcePath)) {
                     RootShell.exec("rm -rf \"${mp.sourcePath}\" 2>/dev/null")
                 }
             }
@@ -888,9 +909,16 @@ class DiskCatalogManager @Inject constructor(
     }
 
     /**
-     * Synchronizes all registered games from Room DB to .mountx/catalog.json atomically.
+     * Synchronizes all registered games from Room DB to .mountx/catalog.json atomically,
+     * preserving existing unimported catalog entries (e.g., from another ROM before all apps
+     * are re-installed) unless explicitly removed via [removeGameFromCatalog].
      */
     suspend fun syncCatalogFromRegisteredGames(sdBase: String, games: List<GameEntry>): Result<Unit> = withContext(Dispatchers.IO) {
+        val registeredPkgs = games.map { it.packageName }.toSet()
+        val existingCatalog = readCatalog(sdBase)
+        val preservedEntries = existingCatalog?.games
+            ?.filter { old -> old.packageName !in registeredPkgs }
+            ?: emptyList()
         val catalogEntries = games.map { g ->
             DiskCatalogGameEntry(
                 packageName = g.packageName,
@@ -901,7 +929,7 @@ class DiskCatalogManager @Inject constructor(
                 lastMountedAt = if (g.mountStatus == app.mountx.data.model.MountStatus.MOUNTED) System.currentTimeMillis() else 0L,
                 mountPoints = g.mountPoints
             )
-        }
+        } + preservedEntries
         val catalog = DiskCatalog(
             version = 2,
             lastUpdated = System.currentTimeMillis(),
@@ -929,7 +957,11 @@ class DiskCatalogManager @Inject constructor(
             "! -name \".nomedia\" ! -name \".mountx_canary\" ! -name \".mountx_perms_ok\" ! -name \"*.lck\" ! -name \"$CANARY_FILE\""
         }
         val cmd = if (requireRegularFiles) {
-            "[ -d \"$path\" ] && [ \"\$(find \"$path\" -type f $filter -size +0c 2>/dev/null | head -1)\" ] && du -sk \"$path\" 2>/dev/null || echo 0"
+            if (minSizeBytes <= 64L * 1024L) {
+                "[ -d \"$path\" ] && { [ -n \"\$(find \"$path\" -maxdepth 4 -type f $filter -size +${minKb}k 2>/dev/null | head -1)\" ] && echo ${minKb} || { [ -n \"\$(find \"$path\" -maxdepth 4 -type f $filter -size +0c 2>/dev/null | head -1)\" ] && du -sk \"$path\" 2>/dev/null || echo 0; }; } || echo 0"
+            } else {
+                "[ -d \"$path\" ] && [ \"\$(find \"$path\" -maxdepth 4 -type f $filter -size +${minKb}k 2>/dev/null | head -1)\" ] && echo ${minKb} || { [ -d \"$path\" ] && [ \"\$(find \"$path\" -maxdepth 4 -type f $filter -size +0c 2>/dev/null | head -1)\" ] && du -sk \"$path\" 2>/dev/null || echo 0; }"
+            }
         } else {
             "[ -d \"$path\" ] && du -sk \"$path\" 2>/dev/null || echo 0"
         }
@@ -951,4 +983,449 @@ class DiskCatalogManager @Inject constructor(
             }
         }
     }
+
+    private fun validatePackageName(pkg: String) {
+        require(pkg.matches(Regex("^[a-zA-Z0-9._]+$"))) {
+            "Invalid package name: $pkg"
+        }
+    }
+
+    private fun parseSnapshotMountPoints(mpArray: JSONArray?): List<MountPointConfig> {
+        if (mpArray == null) return emptyList()
+        val list = mutableListOf<MountPointConfig>()
+        for (j in 0 until mpArray.length()) {
+            val mpObj = mpArray.optJSONObject(j) ?: continue
+            val catStr = mpObj.optString("category", "GAME_ASSETS")
+            val cat = try {
+                MountPointCategory.valueOf(catStr)
+            } catch (_: Exception) {
+                MountPointCategory.GAME_ASSETS
+            }
+            val labelVal = if (mpObj.has("label") && !mpObj.isNull("label")) mpObj.getString("label") else null
+            list.add(
+                MountPointConfig(
+                    id = mpObj.optString("id", "mp_$j"),
+                    category = cat,
+                    sourcePath = mpObj.optString("source_path", mpObj.optString("sourcePath", "")),
+                    targetPath = mpObj.optString("target_path", mpObj.optString("targetPath", "")),
+                    enabled = mpObj.optBoolean("enabled", true),
+                    isVirtualContainer = mpObj.optBoolean("is_virtual_container", mpObj.optBoolean("isVirtualContainer", false)),
+                    containerImgPath = if (mpObj.has("container_img_path") && !mpObj.isNull("container_img_path")) mpObj.getString("container_img_path") else null,
+                    sizeBytes = mpObj.optLong("size_bytes", 0L),
+                    diskUuid = if (mpObj.has("disk_uuid") && !mpObj.isNull("disk_uuid")) mpObj.getString("disk_uuid") else if (mpObj.has("diskUuid") && !mpObj.isNull("diskUuid")) mpObj.getString("diskUuid") else null,
+                    label = labelVal
+                )
+            )
+        }
+        return list
+    }
+
+    private fun serializeSnapshotMountPoints(mountPoints: List<MountPointConfig>): JSONArray {
+        val mpArray = JSONArray()
+        for (mp in mountPoints) {
+            val mpObj = JSONObject().apply {
+                put("id", mp.id)
+                put("category", mp.category.name)
+                put("source_path", mp.sourcePath)
+                put("target_path", mp.targetPath)
+                put("enabled", mp.enabled)
+                put("is_virtual_container", mp.isVirtualContainer)
+                if (mp.containerImgPath != null) put("container_img_path", mp.containerImgPath)
+                put("size_bytes", mp.sizeBytes)
+                if (mp.diskUuid != null) put("disk_uuid", mp.diskUuid)
+                if (mp.label != null) put("label", mp.label)
+            }
+            mpArray.put(mpObj)
+        }
+        return mpArray
+    }
+
+    private fun parseSnapshotJson(
+        raw: String,
+        fallbackSdBase: String,
+        fallbackDir: String
+    ): RomMigrationSnapshot? {
+        if (raw.isBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            val pkg = obj.optString("package_name", obj.optString("packageName", ""))
+            if (pkg.isBlank()) return null
+            val sdBase = obj.optString("sd_base", obj.optString("sdBase", fallbackSdBase))
+                .ifBlank { fallbackSdBase }
+            RomMigrationSnapshot(
+                packageName = pkg,
+                displayName = obj.optString("display_name", obj.optString("displayName", pkg)).ifBlank { pkg },
+                versionName = obj.optString("version_name", obj.optString("versionName", "")),
+                versionCode = obj.optLong("version_code", obj.optLong("versionCode", 0L)),
+                createdAt = obj.optLong("created_at", obj.optLong("createdAt", 0L)),
+                apkCount = obj.optInt("apk_count", obj.optInt("apkCount", 0)),
+                apkBytes = obj.optLong("apk_bytes", obj.optLong("apkBytes", 0L)),
+                privateDataBytes = obj.optLong("private_data_bytes", obj.optLong("privateDataBytes", 0L)),
+                hasPrivateData = obj.optBoolean("has_private_data", obj.optBoolean("hasPrivateData", false)),
+                sdBase = sdBase,
+                snapshotDir = fallbackDir,
+                mountPoints = parseSnapshotMountPoints(
+                    obj.optJSONArray("mount_points") ?: obj.optJSONArray("mountPoints")
+                )
+            )
+        } catch (e: Exception) {
+            AppLogger.warn("DiskCatalog", "Failed to parse snapshot JSON in $fallbackDir: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Lists all 1-tap ROM migration snapshots saved under `<sdBase>/.mountx/rom_snapshots/`.
+     */
+    suspend fun listRomMigrationSnapshots(sdBase: String): List<RomMigrationSnapshot> = withContext(Dispatchers.IO) {
+        val rootDir = "$sdBase/$ROM_SNAPSHOTS_DIR"
+        if (!RootShell.exists(rootDir)) return@withContext emptyList()
+        val dirsOut = RootShell.execForOutput("ls -1 \"$rootDir\" 2>/dev/null")
+        if (dirsOut.isBlank()) return@withContext emptyList()
+
+        val snapshots = mutableListOf<RomMigrationSnapshot>()
+        val pkgRegex = Regex("^[a-zA-Z0-9._]+$")
+        for (line in dirsOut.lines()) {
+            val pkgDir = line.trim()
+            if (pkgDir.isBlank() || !pkgRegex.matches(pkgDir)) continue
+            val snapDir = "$rootDir/$pkgDir"
+            val metaPath = "$snapDir/$SNAPSHOT_META_FILE"
+            val raw = RootShell.execForOutput("cat \"$metaPath\" 2>/dev/null")
+            parseSnapshotJson(raw, sdBase, snapDir)?.let { snapshots.add(it) }
+        }
+        snapshots.sortedBy { it.displayName.lowercase() }
+    }
+
+    /**
+     * Deletes a saved ROM migration snapshot directory for [packageName].
+     */
+    suspend fun deleteRomMigrationSnapshot(sdBase: String, packageName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            validatePackageName(packageName)
+            val snapDir = "$sdBase/$ROM_SNAPSHOTS_DIR/$packageName"
+            RootShell.exec("rm -rf \"$snapDir\"")
+            if (RootShell.exists(snapDir)) {
+                error("Failed to remove snapshot directory: $snapDir")
+            }
+            AppLogger.info("DiskCatalog", "Deleted ROM migration snapshot for $packageName ($sdBase)")
+        }
+    }
+
+    /**
+     * Captures exact Split-APKs + Private Internal Data (`/data/user/0/<pkg>`, excluding cache)
+     * into `<sdBase>/.mountx/rom_snapshots/<pkg>/` so future ROM switches restore in 1 tap without
+     * modifying large external OBB/data already stored on the SD card.
+     */
+    suspend fun backupGameRomSnapshot(
+        sdBase: String,
+        game: GameEntry,
+        onProgress: (String) -> Unit = {}
+    ): Result<RomMigrationSnapshot> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pkg = game.packageName
+            validatePackageName(pkg)
+            if (!RootShell.exists(sdBase)) {
+                error("External storage base not found: $sdBase")
+            }
+
+            val pkgInfo = context.packageManager.getPackageInfo(pkg, 0)
+            val appInfo = pkgInfo.applicationInfo ?: error("ApplicationInfo missing for $pkg")
+            val apkPaths = buildList {
+                appInfo.sourceDir?.let { add(it) }
+                appInfo.splitSourceDirs?.let { addAll(it) }
+            }.filter { it.isNotBlank() }.distinct()
+            require(apkPaths.isNotEmpty()) { "No APK files found for $pkg" }
+
+            val versionName = pkgInfo.versionName ?: ""
+            val versionCode = pkgInfo.longVersionCode
+            val apkBytes = apkPaths.sumOf { java.io.File(it).length() }
+            val displayName = game.displayName.ifBlank {
+                context.packageManager.getApplicationLabel(appInfo).toString()
+            }.ifBlank { pkg }
+
+            val rootSnapshotsDir = "$sdBase/$ROM_SNAPSHOTS_DIR"
+            val snapDir = "$rootSnapshotsDir/$pkg"
+            val snapApkDir = "$snapDir/$SNAPSHOT_APK_DIR"
+            val metaPath = "$snapDir/$SNAPSHOT_META_FILE"
+
+            val existingRaw = RootShell.execForOutput("cat \"$metaPath\" 2>/dev/null")
+            val existing = parseSnapshotJson(existingRaw, sdBase, snapDir)
+            val existingApkCount = RootShell.execForOutput("ls -1 \"$snapApkDir\"/*.apk 2>/dev/null | wc -l")
+                .trim().toIntOrNull() ?: 0
+            val skipApkCopy = existing != null &&
+                existing.versionCode == versionCode &&
+                existing.apkCount == apkPaths.size &&
+                existing.apkBytes == apkBytes &&
+                existingApkCount == apkPaths.size
+
+            val freeKbOut = RootShell.execForOutput("df -k \"$sdBase\" 2>/dev/null | tail -n 1 | awk '{print \$4}'").trim()
+            val freeKb = freeKbOut.toLongOrNull()
+            if (freeKb != null) {
+                val freeBytes = freeKb * 1024L
+                val requiredBytes = (if (skipApkCopy) 0L else apkBytes) + 128L * 1024L * 1024L
+                if (freeBytes < requiredBytes) {
+                    error(
+                        "Insufficient free space on $sdBase: " +
+                            "${app.mountx.util.FormatUtils.formatBytes(freeBytes)} free, " +
+                            "need at least ${app.mountx.util.FormatUtils.formatBytes(requiredBytes)}"
+                    )
+                }
+            }
+
+            RootShell.exec("mkdir -p \"$rootSnapshotsDir\" \"$snapDir\" && touch \"$rootSnapshotsDir/.nomedia\"")
+
+            if (!skipApkCopy) {
+                onProgress("Copying ${apkPaths.size} APK file(s) (${app.mountx.util.FormatUtils.formatBytes(apkBytes)}) for $displayName...")
+                val tmpApkDir = "$snapDir/${SNAPSHOT_APK_DIR}.tmp"
+                RootShell.exec("rm -rf \"$tmpApkDir\" && mkdir -p \"$tmpApkDir\"")
+                for (srcPath in apkPaths) {
+                    val baseName = java.io.File(srcPath).name
+                    val cpRes = RootShell.exec("cp -f \"$srcPath\" \"$tmpApkDir/$baseName\"", timeoutMillis = 300_000L)
+                    if (!cpRes.isSuccess) {
+                        RootShell.exec("rm -rf \"$tmpApkDir\"")
+                        error("Failed to copy APK $baseName for $pkg")
+                    }
+                }
+                val copiedCount = RootShell.execForOutput("ls -1 \"$tmpApkDir\"/*.apk 2>/dev/null | wc -l")
+                    .trim().toIntOrNull() ?: 0
+                if (copiedCount != apkPaths.size) {
+                    RootShell.exec("rm -rf \"$tmpApkDir\"")
+                    error("APK copy count mismatch for $pkg: expected ${apkPaths.size}, got $copiedCount")
+                }
+                RootShell.exec("rm -rf \"$snapApkDir\" && mv -f \"$tmpApkDir\" \"$snapApkDir\"")
+            } else {
+                onProgress("Reusing matching APK snapshot v$versionName ($versionCode) for $displayName...")
+            }
+
+            val internalDataDir = "/data/user/0/$pkg"
+            val tmpTar = "$snapDir/${SNAPSHOT_DATA_ARCHIVE}.tmp"
+            val finalTar = "$snapDir/$SNAPSHOT_DATA_ARCHIVE"
+            RootShell.exec("rm -f \"$tmpTar\"")
+
+            if (RootShell.exists(internalDataDir)) {
+                onProgress("Archiving private internal data (excluding cache) for $displayName...")
+                val tarCmd = buildString {
+                    append("cd \"$internalDataDir\" && set -- && ")
+                    append("for entry in * .[!.]* ..?*; do ")
+                    append("[ -e \"\$entry\" ] || continue; ")
+                    append("case \"\$entry\" in cache|code_cache|no_backup|oat) continue ;; esac; ")
+                    append("set -- \"\$@\" \"\$entry\"; ")
+                    append("done && ")
+                    append("if [ \"\$#\" -gt 0 ]; then ")
+                    append("tar -czf \"$tmpTar\" \"\$@\" && ")
+                    append("tar -tzf \"$tmpTar\" >/dev/null 2>&1 && ")
+                    append("mv -f \"$tmpTar\" \"$finalTar\"; ")
+                    append("else rm -f \"$finalTar\"; fi")
+                }
+                val tarRes = RootShell.exec(tarCmd, timeoutMillis = 300_000L)
+                if (!tarRes.isSuccess) {
+                    RootShell.exec("rm -f \"$tmpTar\"")
+                    error("Failed to archive private data for $pkg")
+                }
+            } else {
+                RootShell.exec("rm -f \"$finalTar\"")
+            }
+
+            val hasPrivateData = RootShell.exists(finalTar)
+            val privateDataBytes = if (hasPrivateData) {
+                RootShell.execForOutput("stat -c %s \"$finalTar\" 2>/dev/null || wc -c < \"$finalTar\"")
+                    .trim().toLongOrNull() ?: 0L
+            } else {
+                0L
+            }
+
+            val createdAt = System.currentTimeMillis()
+            val snapshot = RomMigrationSnapshot(
+                packageName = pkg,
+                displayName = displayName,
+                versionName = versionName,
+                versionCode = versionCode,
+                createdAt = createdAt,
+                apkCount = apkPaths.size,
+                apkBytes = apkBytes,
+                privateDataBytes = privateDataBytes,
+                hasPrivateData = hasPrivateData,
+                sdBase = sdBase,
+                snapshotDir = snapDir,
+                mountPoints = game.mountPoints
+            )
+
+            val metaJson = JSONObject().apply {
+                put("package_name", snapshot.packageName)
+                put("display_name", snapshot.displayName)
+                put("version_name", snapshot.versionName)
+                put("version_code", snapshot.versionCode)
+                put("created_at", snapshot.createdAt)
+                put("apk_count", snapshot.apkCount)
+                put("apk_bytes", snapshot.apkBytes)
+                put("private_data_bytes", snapshot.privateDataBytes)
+                put("has_private_data", snapshot.hasPrivateData)
+                put("sd_base", snapshot.sdBase)
+                put("mount_points", serializeSnapshotMountPoints(snapshot.mountPoints))
+            }.toString(2)
+
+            val tmpMetaPath = "${metaPath}.tmp"
+            if (!RootShell.writeFile(tmpMetaPath, metaJson)) {
+                error("Failed to write $tmpMetaPath")
+            }
+            RootShell.exec("mv -f \"$tmpMetaPath\" \"$metaPath\" && restorecon -R \"$snapDir\" 2>/dev/null")
+            AppLogger.success(
+                "DiskCatalog",
+                "ROM snapshot saved for $pkg (v$versionName/$versionCode, APKs=${snapshot.apkCount}, data=${app.mountx.util.FormatUtils.formatBytes(privateDataBytes)})"
+            )
+            snapshot
+        }
+    }
+
+    /**
+     * Restores exact Split-APKs (`pm install-create/write/commit`) and Private Internal Data
+     * (`/data/user/0/<pkg>`) with live UID ownership + SELinux `restorecon -R`, returning a [GameEntry]
+     * ready for Room registration and SD bind-mounting.
+     */
+    suspend fun restoreGameRomSnapshot(
+        sdBase: String,
+        snapshot: RomMigrationSnapshot,
+        onProgress: (String) -> Unit = {}
+    ): Result<GameEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pkg = snapshot.packageName
+            validatePackageName(pkg)
+            val snapDir = "$sdBase/$ROM_SNAPSHOTS_DIR/$pkg"
+            val snapApkDir = "$snapDir/$SNAPSHOT_APK_DIR"
+            val finalTar = "$snapDir/$SNAPSHOT_DATA_ARCHIVE"
+            if (!RootShell.exists(snapDir)) {
+                error("Snapshot directory not found: $snapDir")
+            }
+
+            val alreadyMatching = if (snapshot.versionCode > 0L) {
+                try {
+                    context.packageManager.getPackageInfo(pkg, 0).longVersionCode == snapshot.versionCode
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    false
+                }
+            } else {
+                false
+            }
+
+            if (!alreadyMatching) {
+                val apkListOut = RootShell.execForOutput("ls -1 \"$snapApkDir\"/*.apk 2>/dev/null")
+                val rawApks = apkListOut.lines().map { it.trim() }.filter { it.isNotBlank() }
+                if (rawApks.isEmpty()) {
+                    error("No APK files found in $snapApkDir")
+                }
+                val sortedApks = rawApks.sortedWith(compareBy({ !it.endsWith("/base.apk") }, { it }))
+
+                onProgress("Installing ${sortedApks.size} APK file(s) for ${snapshot.displayName}...")
+                val createOut = RootShell.execForOutput("pm install-create -r -d 2>&1")
+                val sessionId = Regex("""\[(\d+)]""").find(createOut)?.groupValues?.getOrNull(1)
+                    ?: error("pm install-create failed: $createOut")
+
+                try {
+                    for (apkPath in sortedApks) {
+                        val baseName = java.io.File(apkPath).name
+                        val sz = RootShell.execForOutput("stat -c %s \"$apkPath\" 2>/dev/null || wc -c < \"$apkPath\"")
+                            .trim().toLongOrNull() ?: error("Cannot stat APK: $apkPath")
+                        val writeOut = RootShell.exec(
+                            "cat \"$apkPath\" | pm install-write -S $sz $sessionId \"$baseName\" - 2>&1",
+                            timeoutMillis = 300_000L
+                        ).output
+                        if (!writeOut.contains("Success", ignoreCase = true)) {
+                            error("pm install-write failed for $baseName: $writeOut")
+                        }
+                    }
+                    val commitOut = RootShell.exec(
+                        "pm install-commit $sessionId 2>&1",
+                        timeoutMillis = 180_000L
+                    ).output
+                    if (!commitOut.contains("Success", ignoreCase = true)) {
+                        error("pm install-commit failed for $pkg: $commitOut")
+                    }
+                } catch (t: Throwable) {
+                    RootShell.exec("pm install-abandon $sessionId 2>/dev/null")
+                    throw t
+                }
+            } else {
+                onProgress("APK v${snapshot.versionName} already matches on device; skipping APK reinstall...")
+            }
+
+            var uid = -1
+            for (attempt in 0 until 5) {
+                try {
+                    val info = context.packageManager.getPackageInfo(pkg, 0)
+                    uid = info.applicationInfo?.uid ?: -1
+                    if (uid > 0) break
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    // Wait briefly for PackageManager broadcast completion
+                }
+                kotlinx.coroutines.delay(400L)
+            }
+            if (uid <= 0) {
+                error("Package $pkg not registered by PackageManager after install")
+            }
+
+            RootShell.exec("am force-stop \"$pkg\" 2>/dev/null")
+
+            if (RootShell.exists(finalTar)) {
+                onProgress("Restoring private internal data (UID $uid) for ${snapshot.displayName}...")
+                val internalDataDir = "/data/user/0/$pkg"
+                RootShell.exec("mkdir -p \"$internalDataDir\"")
+                val extractRes = RootShell.exec("tar -xzf \"$finalTar\" -C \"$internalDataDir\"", timeoutMillis = 300_000L)
+                if (!extractRes.isSuccess) {
+                    error("Failed to extract $finalTar into $internalDataDir")
+                }
+
+                val topEntriesOut = RootShell.execForOutput(
+                    "tar -tzf \"$finalTar\" | cut -d/ -f1 | sed 's|^\\./||' | sort -u"
+                )
+                val safeTopEntries = topEntriesOut.lines()
+                    .map { it.trim() }
+                    .filter {
+                        it.isNotBlank() &&
+                            it != "." &&
+                            it != ".." &&
+                            it != "cache" &&
+                            it != "code_cache" &&
+                            !it.contains("/") &&
+                            !it.contains("\"") &&
+                            !it.contains("`") &&
+                            !it.contains("$")
+                    }
+
+                val chownCmds = buildString {
+                    for (entry in safeTopEntries) {
+                        append("chown -R $uid:$uid \"$internalDataDir/$entry\" 2>/dev/null; ")
+                    }
+                    append("chown $uid:$uid \"$internalDataDir\" 2>/dev/null; ")
+                    append("restorecon -R \"$internalDataDir\" 2>/dev/null")
+                }
+                RootShell.exec(chownCmds, timeoutMillis = 120_000L)
+            }
+
+            val restoredGame = GameEntry(
+                packageName = pkg,
+                displayName = snapshot.displayName.ifBlank { pkg },
+                mode = app.mountx.data.model.MountMode.PKG,
+                mountStatus = app.mountx.data.model.MountStatus.UNMOUNTED,
+                isEnabled = true,
+                mountPoints = snapshot.mountPoints
+            )
+            AppLogger.success("DiskCatalog", "ROM snapshot restored for $pkg [UID: $uid]")
+            restoredGame
+        }
+    }
 }
+
+data class RomMigrationSnapshot(
+    val packageName: String,
+    val displayName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val createdAt: Long,
+    val apkCount: Int,
+    val apkBytes: Long,
+    val privateDataBytes: Long,
+    val hasPrivateData: Boolean,
+    val sdBase: String,
+    val snapshotDir: String,
+    val mountPoints: List<MountPointConfig> = emptyList()
+)

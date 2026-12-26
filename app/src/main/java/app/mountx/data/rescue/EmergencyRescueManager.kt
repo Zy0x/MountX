@@ -39,21 +39,40 @@ class EmergencyRescueManager @Inject constructor(
                 # ==============================================================================
                 echo "[*] MountX Emergency Restore Initiated..."
                 
-                # 1. Unmount all bind mounts deepest-first without -f (protect F2FS superblocks)
-                echo "[*] Unmounting all bind mounts from $sdBase..."
+                # 1. Unmount ONLY bind mounts backed by SD_BASE block device or containers under SD_BASE/ (no -f)
+                echo "[*] Unmounting bind mounts from $sdBase..."
+                SB_CLEAN="${sdBase.trimEnd('/')}"
                 _mi=/proc/1/mountinfo
                 [ -r "${'$'}_mi" ] || _mi=/proc/self/mountinfo
-                awk -v b="$sdBase" '{p=${'$'}5; gsub(/\\040/," ",p); if (p != b && index(p, b "/") == 1) print length(p), p}' "${'$'}_mi" 2>/dev/null \
-                  | sort -rn -k1,1 | cut -d' ' -f2- | while IFS= read -r m; do
+                SD_BLK=${'$'}(B="${'$'}SB_CLEAN" awk -F ' - ' '{split(${'$'}1,L," ");split(${'$'}2,R," ");m=L[5];gsub(/\\040/," ",m);if(m==ENVIRON["B"])d=R[2]} END{print d}' "${'$'}_mi" 2>/dev/null)
+                if [ -z "${'$'}SD_BLK" ]; then
+                    SD_BLK=${'$'}(awk -v b="${'$'}SB_CLEAN" '${'$'}2 == b {print ${'$'}1; exit}' /proc/mounts 2>/dev/null)
+                fi
+                R_BLK=""
+                [ -n "${'$'}SD_BLK" ] && R_BLK=${'$'}(readlink -f "${'$'}SD_BLK" 2>/dev/null || echo "${'$'}SD_BLK")
+                SB_LOOPS=" "
+                for _lrow in ${'$'}(losetup -a 2>/dev/null | tr ' ' '_'); do
+                    case "${'$'}_lrow" in
+                        *"(${'$'}SB_CLEAN/"*|*".mountx/containers/"*)
+                            _ldev="${'$'}{_lrow%%:*}"
+                            [ -n "${'$'}_ldev" ] && SB_LOOPS="${'$'}SB_LOOPS${'$'}_ldev "
+                            ;;
+                    esac
+                done
+                awk -F ' - ' -v d1="${'$'}R_BLK" -v d2="${'$'}SD_BLK" -v sb="${'$'}SB_CLEAN" -v loops="${'$'}SB_LOOPS" '
+                    {
+                        split(${'$'}1, L, " "); split(${'$'}2, R, " ")
+                        dev = R[2]; mnt = L[5]; gsub(/\\040/, " ", mnt)
+                        if (mnt == sb || mnt == "" || mnt == "/") next
+                        hit = 0
+                        if ((d1 != "" && dev == d1) || (d2 != "" && dev == d2)) hit = 1
+                        else if (loops != " " && index(loops, " " dev " ") > 0) hit = 1
+                        if (hit) print length(mnt), mnt
+                    }
+                ' "${'$'}_mi" 2>/dev/null | sort -rn -k1,1 | cut -d' ' -f2- | awk '!seen[${'$'}0]++' | while IFS= read -r m; do
                     [ -n "${'$'}m" ] || continue
                     echo "    Unmounting ${'$'}m"
                     umount "${'$'}m" 2>/dev/null || umount -l "${'$'}m" 2>/dev/null
-                done
-                for m in ${'$'}(grep -F "$sdBase" /proc/mounts 2>/dev/null | cut -d' ' -f2); do
-                    if [ "${'$'}m" != "$sdBase" ]; then
-                        echo "    Unmounting ${'$'}m"
-                        umount "${'$'}m" 2>/dev/null || umount -l "${'$'}m" 2>/dev/null
-                    fi
                 done
                 
                 # 2. Reset and restore internal storage permissions
