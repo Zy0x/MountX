@@ -1389,14 +1389,17 @@ class AppRepository @Inject constructor(
             // Authoritative multi-target mount check: requires /proc/1/mountinfo + /mnt/user + POSIX dev:ino / canary + Zygote namespace
             val isMounted = (verifiedCanaries[g.packageName] == true) && areAllEnabledMountPointsActive(g, activeMounts, existingPaths)
 
-            // Multi-disk storage check: verify if ALL enabled mountPoints have their required backing storage attached
+            // Multi-disk storage check: isolate detached points so a stale/detached secondary
+            // row never tears down healthy attached mountpoints for the same package.
             val enabledPoints = g.mountPoints.filter { it.enabled }
+            val detachedPoints = enabledPoints.filter { mp ->
+                val uuidPresent = mp.diskUuid.isNullOrBlank() || blkidOut.contains(mp.diskUuid, ignoreCase = true)
+                val pathPresent = existingPaths.contains(mp.sourcePath) && isSdBlockAlive
+                !(uuidPresent && (pathPresent || isSdBaseMounted || mp.diskUuid != null))
+            }
+            val attachedPoints = enabledPoints.filter { it !in detachedPoints }
             val isStorageAttached = if (enabledPoints.isNotEmpty()) {
-                enabledPoints.all { mp ->
-                    val uuidPresent = mp.diskUuid.isNullOrBlank() || blkidOut.contains(mp.diskUuid, ignoreCase = true)
-                    val pathPresent = existingPaths.contains(mp.sourcePath) && isSdBlockAlive
-                    uuidPresent && (pathPresent || isSdBaseMounted || mp.diskUuid != null)
-                }
+                attachedPoints.isNotEmpty()
             } else if (g.mountPoints.isNotEmpty()) {
                 g.mountPoints.any { mp ->
                     (mp.diskUuid != null && blkidOut.contains(mp.diskUuid, ignoreCase = true)) ||
@@ -1406,22 +1409,46 @@ class AppRepository @Inject constructor(
                 isSdBaseMounted
             }
 
-            if (!isStorageAttached && (isMounted || enabledPoints.any { findMatchedActiveMount(it, g.packageName, activeMounts) != null })) {
-                // Ghost mounts detected with missing backing disk! Clean up zombie mountpoints safely without -f.
+            if (detachedPoints.isNotEmpty()) {
+                // Only clean up ghost mounts belonging strictly to detached points (never healthy attached points).
+                val attachedTargets = attachedPoints.map { it.targetPath }.toSet()
+                val attachedCats = attachedPoints.map { it.resolveCategory() }.toSet()
                 val ghostPaths = buildList {
-                    add(targetData)
-                    add(targetObb)
-                    for (ns in listOf("/mnt/user/0", "/mnt/installer/0", "/mnt/androidwritable/0", "/mnt/pass_through/0", "/mnt/runtime/default", "/mnt/runtime/read", "/mnt/runtime/write", "/mnt/runtime/full", "/storage")) {
-                        add("$ns/emulated/0/$relData")
-                        add("$ns/emulated/0/$relObb")
-                    }
-                    add("/data/media/0/$relData")
-                    add("/data/media/0/$relObb")
-                    enabledPoints.forEach { mp ->
+                    detachedPoints.forEach { mp ->
+                        val cat = mp.resolveCategory()
+                        if (cat in attachedCats) {
+                            // Another healthy enabled point shares this category; only unmount matched detached source if distinct.
+                            findMatchedActiveMount(mp, g.packageName, activeMounts)?.let { matched ->
+                                if (matched !in attachedTargets) add(matched)
+                            }
+                            return@forEach
+                        }
+                        val rel = MountManager.extractRelativePath(mp.targetPath).takeIf { it.isNotBlank() }
+                        if (rel != null) {
+                            add("/storage/emulated/0/$rel")
+                            for (ns in listOf("/mnt/user/0", "/mnt/installer/0", "/mnt/androidwritable/0", "/mnt/pass_through/0", "/mnt/runtime/default", "/mnt/runtime/read", "/mnt/runtime/write", "/mnt/runtime/full", "/storage")) {
+                                add("$ns/emulated/0/$rel")
+                            }
+                            add("/data/media/0/$rel")
+                        } else if (mp.targetPath.isNotBlank() && mp.targetPath !in attachedTargets) {
+                            add(mp.targetPath)
+                        }
                         findMatchedActiveMount(mp, g.packageName, activeMounts)?.let { add(it) }
                     }
+                    if (attachedPoints.isEmpty() && isMounted) {
+                        add(targetData)
+                        add(targetObb)
+                        for (ns in listOf("/mnt/user/0", "/mnt/installer/0", "/mnt/androidwritable/0", "/mnt/pass_through/0", "/mnt/runtime/default", "/mnt/runtime/read", "/mnt/runtime/write", "/mnt/runtime/full", "/storage")) {
+                            add("$ns/emulated/0/$relData")
+                            add("$ns/emulated/0/$relObb")
+                        }
+                        add("/data/media/0/$relData")
+                        add("/data/media/0/$relObb")
+                    }
+                }.distinct()
+                if (ghostPaths.isNotEmpty() && detachedPoints.any { findMatchedActiveMount(it, g.packageName, activeMounts) != null || attachedPoints.isEmpty() }) {
+                    app.mountx.root.MountManager.unmountSafeAcrossNamespaces(ghostPaths)
                 }
-                app.mountx.root.MountManager.unmountSafeAcrossNamespaces(ghostPaths)
             }
 
             val isHealthyInstalled = if (!isMounted && g.mountPoints.none { it.resolveCategory() == MountPointCategory.CUSTOM }) {
