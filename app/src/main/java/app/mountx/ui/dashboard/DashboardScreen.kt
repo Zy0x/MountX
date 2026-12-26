@@ -1025,7 +1025,7 @@ private fun ContextualAlertBanner(
                             ),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Bolt,
@@ -1687,7 +1687,7 @@ private fun SmartMasterControlCard(
                         enabled = pendingOperations.isEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp),
+                            .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -1724,7 +1724,7 @@ private fun SmartMasterControlCard(
                         enabled = pendingOperations.isEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp),
+                            .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(

@@ -76,7 +76,9 @@ class MountActionReceiver : BroadcastReceiver() {
                 systemSyncMonitor.notifyRefreshAll()
                 try {
                     pendingResult.finish()
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    AppLogger.warn("MountActionReceiver", "pendingResult.finish failed: ${e.message}")
+                }
             }
         }
     }

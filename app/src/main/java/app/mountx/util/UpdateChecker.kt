@@ -1,5 +1,7 @@
 package app.mountx.util
 
+import app.mountx.util.AppLogger
+
 import android.content.Context
 import app.mountx.BuildConfig
 import app.mountx.R
@@ -94,6 +96,7 @@ class UpdateChecker @Inject constructor(
 
             // Record successful check timestamp
             runCatching { appPreferences.setLastUpdateCheckTime(now) }
+                .onFailure { AppLogger.warn("UpdateChecker", "Failed to save lastUpdateCheckTime: ${it.message}") }
             updateInfo
         }
     }
@@ -168,7 +171,7 @@ class UpdateChecker @Inject constructor(
             runCatching {
                 ModuleManager.checkAndSyncModuleSilently(context.applicationContext)
                 RootDetector.getRootAndModuleInfo(forceRefresh = true)
-            }
+            }.onFailure { AppLogger.warn("UpdateChecker", "Post-update module sync failed: ${it.message}") }
             true
         }
     }

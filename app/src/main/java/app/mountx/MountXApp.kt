@@ -61,9 +61,11 @@ class MountXApp : Application() {
 
         // Configure libsu for root shell access
         Shell.enableVerboseLogging = BuildConfig.DEBUG
+        @Suppress("DEPRECATION")
+        val shellFlags = Shell.FLAG_REDIRECT_STDERR or Shell.FLAG_MOUNT_MASTER
         Shell.setDefaultBuilder(
             Shell.Builder.create()
-                .setFlags(Shell.FLAG_REDIRECT_STDERR or Shell.FLAG_MOUNT_MASTER)
+                .setFlags(shellFlags)
                 .setTimeout(30)
                 .setInitializers(ShellInitializer::class.java)
         )

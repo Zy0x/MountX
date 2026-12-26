@@ -10,10 +10,19 @@ plugins {
 }
 
 val keystoreProperties = Properties()
-val centralKeystoreProps = file("E:/Data/GitHub/_Signing/MountX/keystore.properties")
-val keystorePropertiesFile = if (centralKeystoreProps.exists()) centralKeystoreProps else rootProject.file("keystore.properties")
+val localProperties = Properties().apply {
+    val lp = rootProject.file("local.properties")
+    if (lp.exists()) lp.inputStream().use { load(it) }
+}
+val configuredKeystorePath = System.getenv("KEYSTORE_PROPERTIES_FILE")
+    ?: localProperties.getProperty("keystore.properties.path")
+val keystorePropertiesFile = configuredKeystorePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { file(it) }
+    ?.takeIf { it.exists() }
+    ?: rootProject.file("keystore.properties")
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(keystorePropertiesFile.inputStream())
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
 android {

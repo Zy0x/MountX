@@ -394,7 +394,7 @@ fun BackupRestoreScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .heightIn(min = 44.dp)
                             ) {
                                 Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -414,7 +414,7 @@ fun BackupRestoreScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .heightIn(min = 44.dp)
                             ) {
                                 Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))

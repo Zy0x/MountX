@@ -496,7 +496,7 @@ fun AddAppPicker(
                             onClick = { pendingSystemApp = null },
                             shape = RoundedCornerShape(7.dp),
                             modifier = Modifier
-                                .height(34.dp)
+                                .heightIn(min = 44.dp)
                                 .defaultMinSize(minWidth = 68.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                         ) {

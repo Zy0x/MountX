@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import app.mountx.util.ThemeMode
 
 private val DarkColorScheme = darkColorScheme(
@@ -94,8 +95,12 @@ fun MountXTheme(
         else -> LightColorScheme
     }
 
-    val adaptiveMetrics = rememberMountXAdaptiveMetrics()
-    CompositionLocalProvider(LocalMountXAdaptive provides adaptiveMetrics) {
+    val normalizedDensity = rememberMountXNormalizedDensity()
+    val adaptiveMetrics = rememberMountXAdaptiveMetrics(normalizedDensity)
+    CompositionLocalProvider(
+        LocalDensity provides normalizedDensity,
+        LocalMountXAdaptive provides adaptiveMetrics
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

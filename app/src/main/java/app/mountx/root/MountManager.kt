@@ -1763,7 +1763,7 @@ __MX_ZC__
                 RootShell.exec("mkdir -p \"$sourcePath\" 2>/dev/null")
                 if (!isNonPosix) {
                     RootShell.exec("chown $uid:1023 \"$sourcePath\" 2>/dev/null")
-                    RootShell.exec("chmod 777 \"$sourcePath\" 2>/dev/null")
+                    RootShell.exec("chmod $fallbackChmod \"$sourcePath\" 2>/dev/null")
                     RootShell.exec("chcon u:object_r:media_rw_data_file:s0 \"$sourcePath\" 2>/dev/null")
                 }
                 RootShell.exec("touch \"$sourcePath/.mountx_canary\" 2>/dev/null")
@@ -1774,7 +1774,7 @@ __MX_ZC__
         } else {
             if (!isNonPosix) {
                 RootShell.exec("chown $uid:1023 \"$sourcePath\" 2>/dev/null")
-                RootShell.exec("chmod 777 \"$sourcePath\" 2>/dev/null")
+                RootShell.exec("chmod $fallbackChmod \"$sourcePath\" 2>/dev/null")
                 RootShell.exec("chcon u:object_r:media_rw_data_file:s0 \"$sourcePath\" 2>/dev/null")
             }
             RootShell.exec("touch \"$sourcePath/.mountx_canary\" 2>/dev/null")
@@ -2623,7 +2623,9 @@ EOF_MNTS
             if (procMounts.exists() && procMounts.canRead()) {
                 return@withContext procMounts.readLines().mapNotNull { line -> line.split(" ").getOrNull(1) }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            AppLogger.warn("MountManager", "Direct /proc/mounts read failed, falling back to root shell: ${e.message}")
+        }
         RootShell.exec("grep -E '(/data/media/0/Android|/data/sdext|/mnt/media_rw)' /proc/mounts 2>/dev/null")
             .stdout
             .mapNotNull { line -> line.split(" ").getOrNull(1) }

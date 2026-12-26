@@ -1,7 +1,9 @@
 package app.mountx.root
 
 import app.mountx.ui.theme.AdaptiveWidthClass
+import app.mountx.ui.theme.MountXDisplayScale
 import app.mountx.ui.theme.computeAdaptiveMetrics
+import androidx.compose.ui.unit.Density
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,5 +55,32 @@ class SafetyGuardsTest {
         assertEquals(AdaptiveWidthClass.EXPANDED, tablet.widthClass)
         assertTrue(tablet.isLandscape)
         assertEquals(0.62f, tablet.dialogWidthFraction, 0.001f)
+    }
+
+    @Test
+    fun displayScaleIgnoresExtremeOsDpiOverridesAndScalesTablets() {
+        // 1080x2340 phone with aggressive high DPI (540 dpi -> 3.375f) vs low DPI (300 dpi -> 1.875f)
+        val highDpi = MountXDisplayScale.computeDensityFromPixels(1080, 2340, Density(3.375f, 1.0f), MountXDisplayScale.MODE_STABILIZED)
+        val lowDpi = MountXDisplayScale.computeDensityFromPixels(1080, 2340, Density(1.875f, 1.0f), MountXDisplayScale.MODE_STABILIZED)
+        val landscape = MountXDisplayScale.computeDensityFromPixels(2340, 1080, Density(3.375f, 1.0f), MountXDisplayScale.MODE_STABILIZED)
+
+        // Identical stabilized density regardless of OS DPI or orientation
+        assertEquals(1080f / MountXDisplayScale.PHONE_REF_SHORT_SIDE_DP, highDpi.density, 0.001f)
+        assertEquals(highDpi.density, lowDpi.density, 0.0001f)
+        assertEquals(highDpi.density, landscape.density, 0.0001f)
+
+        // Font scale clamped safely for stabilized mode
+        val hugeFont = MountXDisplayScale.computeDensityFromPixels(1080, 2340, Density(2.625f, 2.2f), MountXDisplayScale.MODE_STABILIZED)
+        assertEquals(1.50f, hugeFont.fontScale, 0.001f)
+
+        // Genuine tablet stays roomy using tablet baseline (680dp)
+        val tablet = MountXDisplayScale.computeDensityFromPixels(1600, 2560, Density(2.0f, 1.0f), MountXDisplayScale.MODE_STABILIZED)
+        assertEquals(1600f / MountXDisplayScale.TABLET_REF_SHORT_SIDE_DP, tablet.density, 0.001f)
+
+        // System mode clamps extreme phone density so logical width stays within 360..480dp
+        val clampedHigh = MountXDisplayScale.computeDensityFromPixels(1080, 2340, Density(4.0f, 1.0f), MountXDisplayScale.MODE_SYSTEM)
+        assertEquals(1080f / 360f, clampedHigh.density, 0.001f)
+        val clampedLow = MountXDisplayScale.computeDensityFromPixels(1080, 2340, Density(1.5f, 1.0f), MountXDisplayScale.MODE_SYSTEM)
+        assertEquals(1080f / 480f, clampedLow.density, 0.001f)
     }
 }

@@ -496,6 +496,12 @@
     <string name="settings_theme_light">Terang</string>
     <string name="settings_theme_dark">Gelap</string>
     <string name="settings_theme_system">Ikuti Sistem</string>
+    <string name="settings_display_scale">Skala Tampilan</string>
+    <string name="settings_display_scale_desc">Kunci kepadatan UI ke ukuran fisik layar agar perubahan DPI ROM tidak merusak tata letak.</string>
+    <string name="settings_display_scale_stabilized">Terkunci</string>
+    <string name="settings_display_scale_compact">Ringkas</string>
+    <string name="settings_display_scale_large">Besar</string>
+    <string name="settings_display_scale_system">Sistem</string>
     <string name="settings_language">Bahasa</string>
     <string name="settings_language_en">English (EN)</string>
     <string name="settings_language_id">Indonesia (ID)</string>
@@ -622,7 +628,7 @@
 
     <!-- FSTRIM Actionable Remediation -->
     <string name="storage_trim_clean_needed_title">Struktur Filesystem Perlu Dibersihkan</string>
-    <string name="storage_trim_clean_needed_desc">Partisi %1$s melaporkan metadata kotor. Perbaikan filesystem (fsck) diperlukan agar blok memori flash dapat dibersihkan secara optimal.</string>
+    <string name="storage_trim_clean_needed_desc">Partisi %1$s melaporkan metadata kotor. Perbaikan filesystem (fsck) diperlukan sebelum blok memori flash dapat dibersihkan.</string>
     <string name="storage_trim_fsck_action_btn">Jalankan fsck Sekarang</string>
     <string name="storage_trim_unsupported_desc">Driver penyimpanan atau filesystem tidak mendukung operasi TRIM/discard pada partisi ini.</string>
     <string name="storage_trim_guided_fsck_title">Perbaikan fsck Terpandu</string>
@@ -1362,7 +1368,7 @@
 
     <!-- Bilingual Parity & Localized String Audit Additions -->
     <string name="status_active">Aktif</string>
-    <string name="settings_permissions_all_granted_desc">Seluruh izin sistem dan hak akses telah aktif secara optimal.</string>
+    <string name="settings_permissions_all_granted_desc">Semua izin sistem yang diperlukan sudah aktif.</string>
     <string name="settings_permissions_all_granted">Semua Izin Diberikan</string>
     <string name="file_picker_access_denied">Akses ditolak atau gagal membaca direktori</string>
     <string name="file_picker_title">Penjelajah Berkas Root</string>

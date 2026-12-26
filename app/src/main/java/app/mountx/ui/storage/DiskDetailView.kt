@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -594,7 +596,7 @@ private fun DiskHardwareOverviewCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Bolt,
@@ -1000,7 +1002,7 @@ private fun DiskPartitionCard(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(0.65f)
-                            .height(34.dp)
+                            .heightIn(min = 44.dp)
                     ) {
                         if (isUnmounting) {
                             CircularProgressIndicator(
@@ -1034,7 +1036,7 @@ private fun DiskPartitionCard(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(0.65f)
-                            .height(34.dp)
+                            .heightIn(min = 44.dp)
                     ) {
                         if (isMounting) {
                             CircularProgressIndicator(
@@ -1071,7 +1073,7 @@ private fun DiskPartitionCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(0.35f)
-                        .height(34.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     Icon(
                         Icons.Default.Tune,

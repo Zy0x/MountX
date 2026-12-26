@@ -392,7 +392,7 @@ fun DeleteAppConfirmDialog(
                             onClick = { showPurgeConfirm = false },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(38.dp),
+                                .heightIn(min = 44.dp),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
@@ -638,7 +638,7 @@ fun DeleteAppConfirmDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp),
+                            .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         contentPadding = PaddingValues(0.dp)

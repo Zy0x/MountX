@@ -377,7 +377,7 @@ private fun SuccessContent(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .heightIn(min = 44.dp)
     ) {
         Text(
             text = stringResource(R.string.common_ok),
@@ -493,7 +493,7 @@ private fun ErrorContent(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .heightIn(min = 44.dp)
     ) {
         Text(
             text = stringResource(R.string.common_close),

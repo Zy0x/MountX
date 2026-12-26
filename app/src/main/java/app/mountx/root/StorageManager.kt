@@ -479,10 +479,10 @@ class StorageManager(
      * Localized .nomedia is placed strictly in private subdirectories (data & obb) so gallery files are preserved.
      */
     suspend fun ensureMountXStorageStructure(sdBase: String = "/data/sdext2"): Unit = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             if (!RootShell.exists(sdBase)) return@withContext
             val mountXBase = "$sdBase/MountX"
-            RootShell.exec("""
+            val res = RootShell.exec("""
                 mkdir -p "$mountXBase/Android/data" \
                          "$mountXBase/Android/obb" \
                          "$mountXBase/Android/media" \
@@ -494,19 +494,25 @@ class StorageManager(
                 rm -f "$mountXBase/Android/.nomedia" 2>/dev/null
                 touch "$mountXBase/Android/data/.nomedia" 2>/dev/null
                 touch "$mountXBase/Android/obb/.nomedia" 2>/dev/null
-                # Clean up any misplaced legacy rogue subfolders
+                # Detect misplaced legacy nested subfolders without deleting app-owned data
                 for cat in data obb; do
                     for p in "$mountXBase/Android/${'$'}cat"/*; do
                         [ ! -d "${'$'}p" ] && continue
-                        rm -rf "${'$'}p/Android" 2>/dev/null
                         pn="${'$'}(basename "${'$'}p")"
-                        [ -d "${'$'}p/${'$'}pn" ] && rm -rf "${'$'}p/${'$'}pn" 2>/dev/null
+                        if [ -d "${'$'}p/Android" ] || [ -d "${'$'}p/${'$'}pn" ]; then
+                            echo "NESTED_WARN:${'$'}p"
+                        fi
                     done
                 done
                 chown media_rw:media_rw "$mountXBase" "$mountXBase/Android" "$mountXBase/Android/data" "$mountXBase/Android/obb" "$mountXBase/Android/media" "$mountXBase/Custom" "$mountXBase/app" "$mountXBase/lib" "$mountXBase/data" "$mountXBase/containers" 2>/dev/null
                 chmod 775 "$mountXBase" "$mountXBase/Android" "$mountXBase/Android/data" "$mountXBase/Android/obb" "$mountXBase/Android/media" "$mountXBase/Custom" "$mountXBase/app" "$mountXBase/lib" "$mountXBase/data" "$mountXBase/containers" 2>/dev/null
             """.trimIndent())
+            res.stdout.filter { it.startsWith("NESTED_WARN:") }.forEach {
+                AppLogger.warn("StorageManager", "Detected nested folder (left intact): ${it.removePrefix("NESTED_WARN:")}")
+            }
             AppLogger.info("StorageManager", "Ensured MountX storage structure on $sdBase")
+        } catch (e: Exception) {
+            AppLogger.warn("StorageManager", "ensureMountXStorageStructure failed: ${e.message}")
         }
     }
 
@@ -1024,7 +1030,7 @@ class StorageManager(
                 isTargetMount -> targetMountPoint
                 isPortableMount -> {
                     matchingMounts.firstOrNull { it.file.startsWith("/storage/") && !it.file.startsWith("/storage/emulated") && !it.file.startsWith("/storage/self") }?.file
-                        ?: portableMountEntry?.file
+                        ?: portableMountEntry.file
                 }
                 rootMountEntry != null -> rootMountEntry.file
                 isMounted -> matchingMounts.first().file
@@ -1696,7 +1702,7 @@ class StorageManager(
             } else {
                 // Try primary fsType with optimized streaming flags and application-friendly SELinux context
                 val primaryCmd = when (fsType) {
-                    FilesystemType.F2FS -> "mount -t f2fs -o rw,noatime,nodiratime,$mountContext,inline_data,inline_dentry,flush_merge,mode=adaptive \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,inline_data,inline_dentry,flush_merge,mode=adaptive \"$targetDev\" \"$effectiveMountPoint\""
+                    FilesystemType.F2FS -> "mount -t f2fs -o rw,noatime,nodiratime,$mountContext,nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive,fsync_mode=nobarrier \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,$mountContext,nodiscard,inline_data,inline_dentry,flush_merge,fsync_mode=nobarrier \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,inline_data,inline_dentry,flush_merge,mode=adaptive,nodiscard \"$targetDev\" \"$effectiveMountPoint\""
                     FilesystemType.EXT4 -> "mount -t ext4 -o rw,noatime,nodiratime,$mountContext,commit=60,delalloc,data=writeback \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ext4 -o rw,noatime,nodiratime,commit=60,delalloc,data=writeback \"$targetDev\" \"$effectiveMountPoint\""
                     FilesystemType.EXFAT -> "mount -t exfat -o rw,noatime,nodiratime,uid=1023,gid=1023,fmask=0000,dmask=0000,iocharset=utf8 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t exfat -o rw,noatime,nodiratime \"$targetDev\" \"$effectiveMountPoint\""
                     FilesystemType.FAT32 -> "mount -t vfat -o rw,noatime,nodiratime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t vfat -o rw,noatime,nodiratime \"$targetDev\" \"$effectiveMountPoint\""
@@ -1705,14 +1711,13 @@ class StorageManager(
                     } else {
                         "mount.ntfs -o rw,big_writes,async,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ntfs-3g -o rw,big_writes,async,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ntfs -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\""
                     }
-                    else -> "mount -t ${fsType.command} -o noatime,nodiratime,rw \"$targetDev\" \"$effectiveMountPoint\""
                 }
                 RootShell.exec(primaryCmd)
             }
 
             // If failed, try comprehensive multi-filesystem fallback chain
             if (!res.isSuccess && !RootShell.isMountpoint(effectiveMountPoint)) {
-                val fallbackCmd = "mount -t ext4 -o noatime,nodiratime,rw,$mountContext \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ext4 -o noatime,nodiratime,rw \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o noatime,rw,$mountContext \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o noatime,rw \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t exfat -o rw,noatime,nodiratime,uid=1023,gid=1023,fmask=0000,dmask=0000,iocharset=utf8 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ntfs3 -o iocharset=utf8,noatime,prealloc \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount.ntfs -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t vfat -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount \"$targetDev\" \"$effectiveMountPoint\""
+                val fallbackCmd = "mount -t ext4 -o noatime,nodiratime,rw,$mountContext \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ext4 -o noatime,nodiratime,rw \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,$mountContext,nodiscard,fsync_mode=nobarrier \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,nodiscard \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t exfat -o rw,noatime,nodiratime,uid=1023,gid=1023,fmask=0000,dmask=0000,iocharset=utf8 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t ntfs3 -o iocharset=utf8,noatime,prealloc \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount.ntfs -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount -t vfat -o rw,noatime,uid=1023,gid=1023,fmask=0000,dmask=0000 \"$targetDev\" \"$effectiveMountPoint\" 2>/dev/null || mount \"$targetDev\" \"$effectiveMountPoint\""
                 res = RootShell.exec(fallbackCmd)
             }
 
@@ -1727,8 +1732,10 @@ class StorageManager(
                     _pd="${'$'}(basename "${'$'}_dev" | sed -E 's/p?[0-9]+${'$'}//')"
                     _ro=${'$'}(cat "/sys/block/${'$'}_pd/ro" 2>/dev/null | tr -d '\r\n')
                     [ "${'$'}_ro" = "1" ] && exit 1
+                    _rw_opts="remount,rw"
+                    [ "${'$'}_fs" = "f2fs" ] && _rw_opts="remount,rw,nodiscard,fsync_mode=nobarrier"
                     if mount -t "${'$'}_fs" -o "ro,noatime,${'$'}_ctx" "${'$'}_dev" "${'$'}_mp" 2>/dev/null || mount -t "${'$'}_fs" -o ro,noatime "${'$'}_dev" "${'$'}_mp" 2>/dev/null; then
-                      if mount -o remount,rw "${'$'}_mp" 2>/dev/null && ! grep -F " ${'$'}_mp " /proc/mounts 2>/dev/null | grep -qE '(^|[[:space:],])ro(${'$'}|[[:space:],])'; then
+                      if { mount -o "${'$'}_rw_opts" "${'$'}_mp" 2>/dev/null || mount -o remount,rw "${'$'}_mp" 2>/dev/null; } && ! grep -F " ${'$'}_mp " /proc/mounts 2>/dev/null | grep -qE '(^|[[:space:],])ro(${'$'}|[[:space:],])'; then
                         exit 0
                       fi
                       umount -l "${'$'}_mp" 2>/dev/null || true
@@ -4662,7 +4669,7 @@ __MX_SM_DETACH__
             // 3. Remount back with high-performance flags
             val mountCmd = when {
                 fsType.contains("f2fs", ignoreCase = true) -> {
-                    "mount -t f2fs -o rw,noatime,inline_data,flush_merge,mode=adaptive \"$blockDevice\" \"$mountPoint\""
+                    "mount -t f2fs -o rw,noatime,nodiratime,nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive,fsync_mode=nobarrier \"$blockDevice\" \"$mountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier \"$blockDevice\" \"$mountPoint\" 2>/dev/null || mount -t f2fs -o rw,noatime,nodiratime,nodiscard \"$blockDevice\" \"$mountPoint\""
                 }
                 fsType.contains("ext4", ignoreCase = true) -> {
                     "mount -t ext4 -o rw,noatime,commit=60,delalloc,data=writeback \"$blockDevice\" \"$mountPoint\""

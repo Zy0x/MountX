@@ -25,6 +25,8 @@ object DatabaseModule {
                 runCatching {
                     targetDbFile.parentFile?.mkdirs()
                     oldLocalDb.copyTo(targetDbFile, overwrite = true)
+                }.onFailure { e ->
+                    android.util.Log.w("DatabaseModule", "Legacy mountify.db copy failed: ${e.message}")
                 }
             } else {
                 val legacyPkgDb = java.io.File("/data/data/app.mountify/databases/mountify.db")
@@ -32,6 +34,8 @@ object DatabaseModule {
                     runCatching {
                         targetDbFile.parentFile?.mkdirs()
                         legacyPkgDb.copyTo(targetDbFile, overwrite = true)
+                    }.onFailure { e ->
+                        android.util.Log.w("DatabaseModule", "Legacy package DB copy failed: ${e.message}")
                     }
                 }
             }

@@ -203,7 +203,7 @@ fun SmartRestructureDialog(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
-                modifier = Modifier.height(42.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.smart_restructure_btn_confirm), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
             }
@@ -213,7 +213,7 @@ fun SmartRestructureDialog(
                 onClick = onDismiss,
                 enabled = !isRestructuring,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(42.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.smart_restructure_btn_later), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
             }

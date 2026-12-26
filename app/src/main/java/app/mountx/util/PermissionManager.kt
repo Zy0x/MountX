@@ -1,5 +1,7 @@
 package app.mountx.util
 
+import app.mountx.util.AppLogger
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -132,7 +134,9 @@ object PermissionManager {
         if (app.mountx.root.RootShell.isAvailable) {
             try {
                 Shell.cmd("dumpsys deviceidle whitelist +${context.packageName} 2>/dev/null || cmd deviceidle whitelist +${context.packageName} 2>/dev/null").exec()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                AppLogger.warn("PermissionManager", "Battery whitelist shell command failed: ${e.message}")
+            }
             if (checkBatteryOptimization(context)) {
                 return
             }
@@ -173,7 +177,9 @@ object PermissionManager {
             try {
                 context.startActivity(intent)
                 return
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                AppLogger.warn("PermissionManager", "Candidate intent ${intent.action} failed: ${e.message}")
+            }
         }
 
         openAppDetailsSettings(context)

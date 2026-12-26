@@ -1,5 +1,7 @@
 package app.mountx.service
 
+import app.mountx.util.AppLogger
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -118,7 +120,9 @@ class MountService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notif_mounting_games)))
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            AppLogger.warn("MountService", "startForeground failed: ${e.message}")
+        }
         when (intent?.action) {
             ACTION_MOUNT_ALL -> {
                 serviceScope.launch {
@@ -217,6 +221,8 @@ class MountService : Service() {
                             runCatching {
                                 app.mountx.root.ModuleManager.checkAndSyncModuleSilently(applicationContext)
                                 app.mountx.root.RootDetector.getRootAndModuleInfo(forceRefresh = true)
+                            }.onFailure { e ->
+                                AppLogger.warn("MountService", "Post-upgrade module sync failed: ${e.message}")
                             }
                         }
 

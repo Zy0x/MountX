@@ -385,7 +385,9 @@ class SystemSyncMonitor @Inject constructor(
                 healthMonitorJob = null
                 context.unregisterReceiver(systemReceiver)
                 isRegistered = false
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                AppLogger.warn("SystemSyncMonitor", "unregisterReceiver failed: ${e.message}")
+            }
         }
     }
 

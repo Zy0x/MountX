@@ -233,6 +233,7 @@ class MountWatchdogDaemon @Inject constructor(
         }
         if (anyChanged) {
             runCatching { appRepository.get().refreshMountStatuses() }
+                .onFailure { AppLogger.warn("MountWatchdog", "refreshMountStatuses failed: ${it.message}") }
         }
     }
 
@@ -265,6 +266,7 @@ class MountWatchdogDaemon @Inject constructor(
         // while keeping DB record, MicroSD data, and catalog.json intact for one-tap reinstall or restore.
         gameDao.updateEnabled(packageName, false)
         runCatching { appRepository.get().syncModuleConfig() }
+            .onFailure { AppLogger.warn("MountWatchdog", "syncModuleConfig after uninstall failed: ${it.message}") }
 
         // Clear any lingering mountpoint in runtime namespaces to prevent Play Store reinstall errors
         val stalePaths = buildList {
@@ -317,6 +319,7 @@ class MountWatchdogDaemon @Inject constructor(
                     updatedGame = game.copy(mountPoints = updatedMountPoints)
                     gameDao.updateGame(updatedGame)
                     runCatching { appRepository.get().syncModuleConfig() }
+                        .onFailure { AppLogger.warn("MountWatchdog", "syncModuleConfig after update failed: ${it.message}") }
                 }
             }
         }

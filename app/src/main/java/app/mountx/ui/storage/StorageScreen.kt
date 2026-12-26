@@ -373,7 +373,7 @@ fun StorageScreen(
                     onClick = { viewModel.clearFsCheckOutput() },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Text(stringResource(R.string.common_close), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -598,7 +598,7 @@ fun StorageScreen(
                                         contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    modifier = Modifier.heightIn(min = 44.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Build,
@@ -651,7 +651,7 @@ fun StorageScreen(
                     },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Text(stringResource(R.string.common_close), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -2615,7 +2615,7 @@ private fun PartitionWizardDialog(
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .heightIn(min = 44.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -2633,7 +2633,7 @@ private fun PartitionWizardDialog(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .heightIn(min = 44.dp)
                                 ) {
                                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -2731,7 +2731,7 @@ private fun PartitionWizardDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .heightIn(min = 44.dp)
                         ) {
                             Text(stringResource(R.string.common_close), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -2748,7 +2748,7 @@ private fun PartitionWizardDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1.4f)
-                                .height(42.dp)
+                                .heightIn(min = 44.dp)
                         ) {
                             if (isRepartitioning) {
                                 CircularProgressIndicator(
@@ -3290,7 +3290,7 @@ private fun SingleFormatDialog(
                 enabled = !isFormatting,
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.common_close), fontSize = 11.5.sp)
             }
@@ -3560,7 +3560,7 @@ private fun FsckReportDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.common_close), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
@@ -3779,7 +3779,7 @@ private fun UnmountPartitionConfirmDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.common_cancel), fontSize = 11.5.sp)
             }
@@ -3956,7 +3956,7 @@ private fun EjectDiskConfirmDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.common_cancel), fontSize = 11.5.sp)
             }
@@ -4064,7 +4064,7 @@ private fun EditPartitionLabelDialog(
                     contentColor = Color.White
                 ),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.storage_rename_label_confirm), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
@@ -4074,7 +4074,7 @@ private fun EditPartitionLabelDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(stringResource(R.string.common_cancel), fontSize = 11.5.sp)
             }

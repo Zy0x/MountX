@@ -47,6 +47,7 @@ import app.mountx.ui.components.SectionHeader
 import app.mountx.ui.components.UpdateOverlayDialog
 import app.mountx.ui.theme.CyberEmerald
 import app.mountx.ui.theme.ForestGreenLight
+import app.mountx.ui.theme.MountXDisplayScale
 import app.mountx.ui.theme.NeonCrimson
 import app.mountx.ui.theme.TerracottaRedLight
 import app.mountx.ui.theme.adaptiveCrimson
@@ -119,7 +120,7 @@ fun SettingsScreen(
                 actions = {
                     IconButton(
                         onClick = onNavigateToAbout,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Icon(
                             Icons.Default.Info,
@@ -198,7 +199,7 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_theme_light),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .heightIn(min = 44.dp)
                             )
                             SettingsSegmentedPill(
                                 selected = themeMode == ThemeMode.DARK,
@@ -206,7 +207,7 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_theme_dark),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .heightIn(min = 44.dp)
                             )
                             SettingsSegmentedPill(
                                 selected = themeMode == ThemeMode.SYSTEM,
@@ -214,8 +215,45 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_theme_system),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .heightIn(min = 44.dp)
                             )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        val displayScaleMode by MountXDisplayScale.modeFlow.collectAsState()
+                        Text(
+                            text = stringResource(R.string.settings_display_scale),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.settings_display_scale_desc),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                MountXDisplayScale.MODE_STABILIZED to R.string.settings_display_scale_stabilized,
+                                MountXDisplayScale.MODE_COMPACT to R.string.settings_display_scale_compact,
+                                MountXDisplayScale.MODE_LARGE to R.string.settings_display_scale_large,
+                                MountXDisplayScale.MODE_SYSTEM to R.string.settings_display_scale_system
+                            ).forEach { (mode, labelRes) ->
+                                SettingsSegmentedPill(
+                                    selected = displayScaleMode == mode,
+                                    onClick = { MountXDisplayScale.setMode(context, mode) },
+                                    text = stringResource(labelRes),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -241,7 +279,7 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_language_en),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .heightIn(min = 44.dp)
                             )
                             SettingsSegmentedPill(
                                 selected = language == "id",
@@ -249,7 +287,7 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_language_id),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
+                                    .heightIn(min = 44.dp)
                             )
                         }
                     }
@@ -354,7 +392,7 @@ fun SettingsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(36.dp)
+                                .heightIn(min = 44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -692,7 +730,7 @@ fun SettingsScreen(
                     onClick = { showResetDialog = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(36.dp),
+                        .heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

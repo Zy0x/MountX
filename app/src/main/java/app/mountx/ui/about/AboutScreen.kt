@@ -246,7 +246,7 @@ fun AboutScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(36.dp)
+                                .heightIn(min = 44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,

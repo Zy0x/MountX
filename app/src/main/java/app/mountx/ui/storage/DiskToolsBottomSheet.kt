@@ -820,7 +820,7 @@ private fun DiskMaintenanceSubPage(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(36.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     if (isTrimming) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), color = if (isDark) BadgeMountedTextDark else BadgeMountedTextLight, strokeWidth = 2.dp)
@@ -864,7 +864,7 @@ private fun DiskMaintenanceSubPage(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(36.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     if (isUrgentGcRunning) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), color = if (isDark) OutlinedNeutralTextDark else OutlinedNeutralTextLight, strokeWidth = 2.dp)
@@ -912,7 +912,7 @@ private fun DiskBenchmarkSubPage(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 44.dp)
         ) {
             if (isBenchmarking) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)

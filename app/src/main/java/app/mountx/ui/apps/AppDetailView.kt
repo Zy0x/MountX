@@ -2587,7 +2587,7 @@ private fun StorageTabContent(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp),
+                .heightIn(min = 44.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
         ) {
             Icon(
@@ -2722,7 +2722,7 @@ private fun StorageTabContent(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp),
+                                .heightIn(min = 44.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             Icon(
@@ -2933,7 +2933,7 @@ private fun StorageTabContent(
                         border = BorderStroke(1.dp, unmountBorderColor),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp),
+                            .heightIn(min = 44.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(
@@ -4283,7 +4283,7 @@ private fun CategoryInspectorBottomSheet(
                                 },
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(30.dp)
+                                modifier = Modifier.heightIn(min = 44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -4393,7 +4393,7 @@ private fun CategoryInspectorBottomSheet(
                                 },
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(30.dp)
+                                modifier = Modifier.heightIn(min = 44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -4442,7 +4442,7 @@ private fun CategoryInspectorBottomSheet(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp),
+                                .heightIn(min = 44.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp)
                         ) {
                             Icon(
@@ -4527,7 +4527,7 @@ private fun CategoryInspectorBottomSheet(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,

@@ -1043,16 +1043,30 @@ wait_for_boot() {
     log_info "Boot completed detected (sys.boot_completed=1)."
 }
 
+_mx_ensure_f2fs_fast_opts() {
+    local _mp="${1%/}"
+    [ -z "${_mp}" ] && return 0
+    local _opts
+    _opts=$(awk -v mp="${_mp}" '$2 == mp && $3 == "f2fs" {print $4; exit}' /proc/mounts 2>/dev/null)
+    [ -z "${_opts}" ] && return 0
+    case ",${_opts}," in
+        *,discard,*|*,fsync_mode=posix,*)
+            if mount -o remount,rw,nodiscard,fsync_mode=nobarrier "${_mp}" 2>/dev/null; then
+                log_info "[F2FS] Enforced nodiscard,fsync_mode=nobarrier on ${_mp}"
+            elif mount -o remount,rw,nodiscard "${_mp}" 2>/dev/null; then
+                log_info "[F2FS] Enforced nodiscard on ${_mp} (nobarrier unsupported)"
+            fi
+            ;;
+    esac
+}
+
 # ── Mount the SD partition (Smart Multi-FS: blkid detection + NTFS support) ───
 mount_sd() {
     local attempts=0
     while [ "${attempts}" -lt 5 ]; do
         if mx_is_mounted "${SD_BASE}"; then
             mx_make_rprivate "${SD_BASE}"
-            if grep -E " ${SD_BASE} f2fs " /proc/mounts 2>/dev/null | grep -qE "(^|,)discard(,|$)|fsync_mode=posix"; then
-                mount -o remount,nodiscard,fsync_mode=nobarrier "${SD_BASE}" 2>/dev/null || \
-                mount -o remount,nodiscard "${SD_BASE}" 2>/dev/null || true
-            fi
+            _mx_ensure_f2fs_fast_opts "${SD_BASE}"
             log_info "SD already mounted at ${SD_BASE}."
             return 0
         fi
@@ -1137,10 +1151,16 @@ mount_sd() {
             elif [ "${detected_fs}" != "auto" ]; then
                 if mount -t "${detected_fs}" -o "${mnt_opts}" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
                     mounted=1; log_info "SD mounted: ${SD_BLOCK} → ${SD_BASE} (${detected_fs})"
+                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,flush_merge,fsync_mode=nobarrier" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (f2fs nodiscard+nobarrier fallback): ${SD_BLOCK} → ${SD_BASE}"
                 elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
                     mounted=1; log_info "SD mounted (f2fs nodiscard fallback): ${SD_BLOCK} → ${SD_BASE}"
-                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
-                    mounted=1; log_info "SD mounted (f2fs defcontext fallback): ${SD_BLOCK} → ${SD_BASE}"
+                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry,fsync_mode=nobarrier" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (f2fs defcontext+nobarrier fallback): ${SD_BLOCK} → ${SD_BASE}"
+                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,fsync_mode=nobarrier" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (f2fs minimal nobarrier fallback): ${SD_BLOCK} → ${SD_BASE}"
+                elif [ "${detected_fs}" = "f2fs" ] && mount -t f2fs -o "rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                    mounted=1; log_info "SD mounted (f2fs bare nobarrier fallback): ${SD_BLOCK} → ${SD_BASE}"
                 elif [ "${detected_fs}" = "ext4" ] && mount -t ext4 -o "rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
                     mounted=1; log_info "SD mounted (ext4 defcontext fallback): ${SD_BLOCK} → ${SD_BASE}"
                 elif mount -t "${detected_fs}" -o rw,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
@@ -1152,7 +1172,9 @@ mount_sd() {
                         mount -t "${detected_fs}" -o "ro,noatime,nodiratime,${sd_ctx}" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null ||
                         mount -t "${detected_fs}" -o ro,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null
                     }; then
-                        if mount -o remount,rw "${SD_BASE}" 2>/dev/null && _probe_sd_io_healthy "${SD_BLOCK}" "${SD_BASE}" 1; then
+                        local _rw_opts="remount,rw"
+                        [ "${detected_fs}" = "f2fs" ] && _rw_opts="remount,rw,nodiscard,fsync_mode=nobarrier"
+                        if { mount -o "${_rw_opts}" "${SD_BASE}" 2>/dev/null || mount -o remount,rw "${SD_BASE}" 2>/dev/null; } && _probe_sd_io_healthy "${SD_BLOCK}" "${SD_BASE}" 1; then
                             mounted=1; log_info "SD mounted via RO->RW superblock promotion: ${SD_BLOCK} → ${SD_BASE} (${detected_fs})"
                         else
                             umount -l "${SD_BASE}" 2>/dev/null || true
@@ -1166,7 +1188,9 @@ mount_sd() {
                 log_warn "Primary mount failed for ${detected_fs}; trying multi-fs fallback chain..."
                 for alt_fs in ext4 f2fs exfat vfat; do
                     if [ "${alt_fs}" != "${detected_fs}" ]; then
-                        if mount -t "${alt_fs}" -o rw,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; then
+                        local _alt_opts="rw,noatime"
+                        [ "${alt_fs}" = "f2fs" ] && _alt_opts="rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier"
+                        if mount -t "${alt_fs}" -o "${_alt_opts}" "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null || { [ "${alt_fs}" = "f2fs" ] && mount -t f2fs -o rw,noatime "${SD_BLOCK}" "${SD_BASE}" 2>/dev/null; }; then
                             mounted=1
                             log_info "SD mounted via fallback fs: ${SD_BLOCK} → ${SD_BASE} (${alt_fs})"
                             break
@@ -1382,7 +1406,7 @@ apply_permissions() {
         fi
     fi
 
-    # MicroSD target permissions: app_uid, GID 1023 (media_rw), mode 777, SELinux media_rw_data_file
+    # MicroSD target permissions: app_uid, GID 1023 (media_rw), mode 775, SELinux media_rw_data_file
     # Fast non-recursive check: avoids 5+ minute I/O stall over tens of thousands of game asset files
     if [ -d "${src_dir}" ]; then
         local cur_u cur_g
@@ -1391,11 +1415,11 @@ apply_permissions() {
         if [ "${cur_u}" != "${app_uid}" ] || [ "${cur_g}" != "1023" ]; then
             chown "${app_uid}:1023" "${src_dir}" 2>/dev/null
         fi
-        chmod 777 "${src_dir}" 2>/dev/null
+        chmod 775 "${src_dir}" 2>/dev/null
         chcon u:object_r:media_rw_data_file:s0 "${src_dir}" 2>/dev/null
     fi
 
-    log_info "  [${pkg}] Permissions verified: UID=${app_uid}, GID=1023, Mode=777 on ${src_dir}"
+    log_info "  [${pkg}] Permissions verified: UID=${app_uid}, GID=1023, Mode=775 on ${src_dir}"
 }
 
 # ── Bind-mount into all active Android runtime namespaces (FUSE/Scoped Parity) ──
@@ -1765,9 +1789,11 @@ mount_disk_by_uuid() {
             ;;
         f2fs)
             mount -t f2fs -o rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,flush_merge,mode=adaptive,fsync_mode=nobarrier "${blk_dev}" "${mnt_point}" 2>/dev/null || \
-            mount -t f2fs -o rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry "${blk_dev}" "${mnt_point}" 2>/dev/null || \
-            mount -t f2fs -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t f2fs -o rw,noatime,nodiratime,${sd_ctx},nodiscard,inline_data,inline_dentry,fsync_mode=nobarrier "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t f2fs -o rw,noatime,nodiratime,defcontext=u:object_r:media_rw_data_file:s0,nodiscard,inline_data,inline_dentry,fsync_mode=nobarrier "${blk_dev}" "${mnt_point}" 2>/dev/null || \
+            mount -t f2fs -o rw,noatime,nodiratime,nodiscard,fsync_mode=nobarrier "${blk_dev}" "${mnt_point}" 2>/dev/null || \
             mount -t f2fs -o rw,noatime "${blk_dev}" "${mnt_point}" 2>/dev/null && mounted=1
+            [ ${mounted} -eq 1 ] && _mx_ensure_f2fs_fast_opts "${mnt_point}"
             ;;
         ext4)
             mount -t ext4 -o rw,noatime,nodiratime,${sd_ctx},commit=60,delalloc "${blk_dev}" "${mnt_point}" 2>/dev/null || \
@@ -1871,6 +1897,8 @@ load_mountpoints() {
     # 1) Defer packages whose required disk UUID is detached (prevents OBB bind+unmount thrashing).
     # 2) Self-heal ghost/broken packages (dropped codePath / ==deleted==) BEFORE earlier PRIVATE/DATA rows are skipped.
     local _blkid_snap _healed_pkgs=" "
+    local _missing_uuid_cache="/dev/.mountx_missing_uuids"
+    local _new_missing_uuids=""
     _blkid_snap=$(blkid 2>/dev/null)
     while IFS='|' read -r _p_pkg _p_cat _p_src _p_dst _p_pres _p_uuid _p_uid || [ -n "${_p_pkg}" ]; do
         case "${_p_pkg}" in ''|\#*) continue ;; esac
@@ -1883,7 +1911,12 @@ load_mountpoints() {
         case "${_failed_pkgs}" in *" ${_p_pkg} "*) continue ;; esac
         if [ -n "${_p_uuid}" ] && [ ! -e "${_p_src}" ]; then
             if ! echo "${_blkid_snap}" | grep -qiF "${_p_uuid}"; then
-                log_warn "  [${_p_pkg}] Pre-flight: required disk UUID=${_p_uuid} is not attached. Deferring all mounts for ${_p_pkg}."
+                local _ukey="${_p_pkg}|${_p_uuid}"
+                _new_missing_uuids="${_new_missing_uuids}${_ukey}
+"
+                if ! grep -qxF "${_ukey}" "${_missing_uuid_cache}" 2>/dev/null; then
+                    log_warn "  [${_p_pkg}] Pre-flight: required disk UUID=${_p_uuid} is not attached. Deferring all mounts for ${_p_pkg} (warning silenced until state changes; remove stale entry if disk was replaced)."
+                fi
                 _failed_pkgs="${_failed_pkgs}${_p_pkg} "
                 continue
             fi
@@ -1913,6 +1946,11 @@ load_mountpoints() {
             fi
         fi
     done < "${MOUNTPOINTS_FILE}"
+    if [ -n "${_new_missing_uuids}" ]; then
+        printf '%s' "${_new_missing_uuids}" > "${_missing_uuid_cache}" 2>/dev/null || true
+    else
+        rm -f "${_missing_uuid_cache}" 2>/dev/null || true
+    fi
 
     while IFS='|' read -r pkg cat src dst preserve_media disk_uuid user_id || [ -n "${pkg}" ]; do
         case "${pkg}" in ''|\#*) continue ;; esac
@@ -3286,7 +3324,8 @@ __MX_DETACH__
             if [ -n "${blk_dev}" ] && [ -b "${blk_dev}" ] && grep -F " ${SD_BASE} " /proc/mounts 2>/dev/null | grep -qE "(^|[[:space:],])ro($|[[:space:],])"; then
                 local _ro_hw_chk
                 _ro_hw_chk=$(cat "/sys/block/$(_parent_disk_name "${blk_dev}")/ro" 2>/dev/null | tr -d '\r\n')
-                if [ "${_ro_hw_chk}" != "1" ] && mount -o remount,rw "${SD_BASE}" 2>/dev/null; then
+                if [ "${_ro_hw_chk}" != "1" ] && { mount -o remount,rw,nodiscard,fsync_mode=nobarrier "${SD_BASE}" 2>/dev/null || mount -o remount,rw "${SD_BASE}" 2>/dev/null; }; then
+                    _mx_ensure_f2fs_fast_opts "${SD_BASE}"
                     if _probe_sd_io_healthy "${blk_dev}" "${SD_BASE}" 1; then
                         log_info "[Watchdog] ${SD_BASE} recovered back to READ-WRITE instantly via remount!"
                         rm -f "/dev/.mountx_disk_error" 2>/dev/null
@@ -3359,7 +3398,8 @@ __MX_DETACH__
                 fi
                 if [ "${_ro_hw}" != "1" ] && [ "${RO_RECOVERY_ATTEMPTED}" -eq 0 ]; then
                     RO_RECOVERY_ATTEMPTED=1
-                    if mount -o remount,rw "${SD_BASE}" 2>/dev/null && _probe_sd_io_healthy "${blk_dev}" "${SD_BASE}" 1; then
+                    if { mount -o remount,rw,nodiscard,fsync_mode=nobarrier "${SD_BASE}" 2>/dev/null || mount -o remount,rw "${SD_BASE}" 2>/dev/null; } && _probe_sd_io_healthy "${blk_dev}" "${SD_BASE}" 1; then
+                        _mx_ensure_f2fs_fast_opts "${SD_BASE}"
                         log_info "[Storage] ${SD_BASE} recovered back to READ-WRITE instantly via remount!"
                         rm -f "/dev/.mountx_disk_error" 2>/dev/null
                         RECOVERY_STREAK=0

@@ -708,7 +708,7 @@ fun UpdateOverlayDialog(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .heightIn(min = 44.dp)
                     ) {
                         Text(
                             text = stringResource(
@@ -732,7 +732,7 @@ fun UpdateOverlayDialog(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .heightIn(min = 44.dp)
                     ) {
                         if (isUpdating) {
                             CircularProgressIndicator(
