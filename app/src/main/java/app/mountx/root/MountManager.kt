@@ -950,10 +950,40 @@ __MX_ZC__
                 )
             )
 
-            // Clear user-unmounted flag since an intentional mount is taking place
+            // Guard against accidental data occlusion & missing disks BEFORE touching or force-stopping the app:
+            // ── MULTI-DISK COLLISION & ANTI-STACKING GUARD ──
+            // Sort by targetPath length ascending so parent mounts (/data/app/pkg, /data/user/0/pkg)
+            // are ALWAYS established before child mounts (/data/app/pkg/lib/arm64, /data/user/0/pkg/cache).
+            val activeMountPoints = game.mountPoints
+                .filter { it.enabled }
+                .sortedWith(
+                    compareBy<MountPointConfig> { it.targetPath.trimEnd('/').length }
+                        .thenByDescending { !it.id.startsWith("legacy_") || it.diskUuid != null }
+                        .thenByDescending { it.category == MountPointCategory.CUSTOM }
+                        .thenByDescending { it.sizeBytes }
+                )
+                .distinctBy { it.targetPath.trimEnd('/') }
+
+            if (activeMountPoints.isNotEmpty() && activeMountPoints.none { it.resolveCategory() == MountPointCategory.CUSTOM }) {
+                if (!AppPackageInspector.isPackageInstalledHealthyRoot(game.packageName, listOf(sdBase), activeMountPoints)) {
+                    throw IllegalStateException(ctx.getString(R.string.app_uninstalled_mount_blocked_toast, game.displayName))
+                }
+            }
+
+            if (activeMountPoints.isNotEmpty() || game.mountPoints.isNotEmpty()) {
+                validateMountPreconditions(game, activeMountPoints, autoCreateSource)
+            } else {
+                val hasLegacySrc = RootShell.exists("$sdBase/MountX/Android/data/${game.packageName}") ||
+                    RootShell.exists("$sdBase/MountX/Android/obb/${game.packageName}")
+                if (!hasLegacySrc) {
+                    throw IllegalStateException(ctx.getString(R.string.error_no_sd_directory_found))
+                }
+            }
+
+            // Clear user-unmounted flag since a validated mount is about to take place
             RootShell.exec("rm -f /dev/.mountx_unmounted 2>/dev/null")
 
-            // Pre-Mount Process Guard: unconditionally force-stop app to ensure no file locks or stale namespaces exist
+            // Pre-Mount Process Guard: force-stop app only AFTER mount preconditions are verified
             forceStopApp(game.packageName)
 
             // Dynamic UID/GID resolution directly from stat /data/user/$appUserId/$pkg
@@ -998,28 +1028,6 @@ __MX_ZC__
                     progressPercent = 0.4f
                 )
             )
-
-            // Guard against accidental data occlusion:
-            // ── MULTI-DISK COLLISION & ANTI-STACKING GUARD ──
-            // Sort by targetPath length ascending so parent mounts (/data/app/pkg, /data/user/0/pkg)
-            // are ALWAYS established before child mounts (/data/app/pkg/lib/arm64, /data/user/0/pkg/cache).
-            val activeMountPoints = game.mountPoints
-                .filter { it.enabled }
-                .sortedWith(
-                    compareBy<MountPointConfig> { it.targetPath.trimEnd('/').length }
-                        .thenByDescending { !it.id.startsWith("legacy_") || it.diskUuid != null }
-                        .thenByDescending { it.category == MountPointCategory.CUSTOM }
-                        .thenByDescending { it.sizeBytes }
-                )
-                .distinctBy { it.targetPath.trimEnd('/') }
-
-            if (activeMountPoints.isNotEmpty() && activeMountPoints.none { it.resolveCategory() == MountPointCategory.CUSTOM }) {
-                if (!AppPackageInspector.isPackageInstalledHealthyRoot(game.packageName, listOf(sdBase), activeMountPoints)) {
-                    throw IllegalStateException(ctx.getString(R.string.app_uninstalled_mount_blocked_toast, game.displayName))
-                }
-            }
-
-            validateMountPreconditions(game, activeMountPoints, autoCreateSource)
 
             val namespaces = getTargetNamespaces(0)
 
