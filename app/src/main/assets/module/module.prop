@@ -1,6 +1,6 @@
 id=MountX
 name=MountX
-version=v2.3.0
+version=v2.3.0-rc1
 versionCode=20300
 author=Noir
 description=Android App & Game Storage Bind-Mount Engine & Advanced I/O Optimization.

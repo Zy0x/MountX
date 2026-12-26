@@ -10,7 +10,8 @@ plugins {
 }
 
 val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("keystore.properties")
+val centralKeystoreProps = file("E:/Data/GitHub/_Signing/MountX/keystore.properties")
+val keystorePropertiesFile = if (centralKeystoreProps.exists()) centralKeystoreProps else rootProject.file("keystore.properties")
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
@@ -28,7 +29,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 20300
-        versionName = "2.3.0"
+        versionName = "2.3.0-rc1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
