@@ -118,8 +118,11 @@ class MainActivity : ComponentActivity() {
             val language by appPreferences.language.collectAsState(initial = defaultLang)
 
             val localizedContext = remember(language) {
-                val locale = if (language == "id") java.util.Locale("id", "ID") else java.util.Locale("en", "US")
-                val fallbackLocale = if (language == "id") java.util.Locale("in", "ID") else java.util.Locale("en", "GB")
+                val (locale, fallbackLocale) = when (language) {
+                    "id" -> java.util.Locale("id", "ID") to java.util.Locale("in", "ID")
+                    "zh-CN" -> java.util.Locale.SIMPLIFIED_CHINESE to java.util.Locale.US
+                    else -> java.util.Locale("en", "US") to java.util.Locale("en", "GB")
+                }
                 java.util.Locale.setDefault(locale)
 
                 val config = android.content.res.Configuration(this@MainActivity.resources.configuration)

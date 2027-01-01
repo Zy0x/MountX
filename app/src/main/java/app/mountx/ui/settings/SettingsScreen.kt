@@ -291,6 +291,14 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 44.dp)
                             )
+                            SettingsSegmentedPill(
+                                selected = language == "zh-CN",
+                                onClick = { viewModel.setLanguage("zh-CN") },
+                                text = stringResource(R.string.settings_language_zh),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                            )
                         }
                     }
                 }
