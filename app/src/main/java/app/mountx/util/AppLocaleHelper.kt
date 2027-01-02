@@ -7,6 +7,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import java.util.Locale
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Centralized locale allowlist, normalization, synchronous cold-start cache,
@@ -46,6 +47,74 @@ object AppLocaleHelper {
         val shouldPersistSystemLocaleSynced: Boolean,
         val targetSystemLocaleSynced: Boolean
     )
+
+    data class LocaleReconciliationResult(
+        val resolution: StartupLocaleResolution,
+        val didRefreshNotifications: Boolean
+    )
+
+    /**
+     * Returns true when a configuration change should trigger async DataStore reconciliation.
+     * Avoids redundant DataStore reads on unrelated UI config changes (rotation, night mode, font scale).
+     */
+    fun shouldReconcileOnConfigurationChange(
+        previousSystemState: SystemAppLocaleState,
+        currentSystemState: SystemAppLocaleState,
+        cachedLanguage: String?
+    ): Boolean {
+        return currentSystemState != previousSystemState || cachedLanguage == null
+    }
+
+    /**
+     * Serialized, cancellation-safe locale reconciliation shared across [app.mountx.MountXApp]
+     * and [app.mountx.MainActivity]. Guarantees that once DataStore persistence begins for a
+     * language transition, context locale update and notification refresh complete even if the
+     * calling Activity coroutine is cancelled mid-flight, and prevents duplicate refreshes when
+     * multiple lifecycle callbacks race on the same transition.
+     */
+    suspend fun reconcileLocaleWithStore(
+        mutex: kotlinx.coroutines.sync.Mutex,
+        systemState: SystemAppLocaleState,
+        deviceSystemLanguage: String,
+        readStoredLanguage: suspend () -> String?,
+        readSystemLocaleSynced: suspend () -> Boolean?,
+        persistLocale: suspend (lang: String, syncedToSystem: Boolean) -> Unit,
+        writeCache: (lang: String, syncedToSystem: Boolean) -> Unit,
+        applyContextAndRefreshNotifications: suspend (lang: String) -> Unit,
+        onBeforePersist: ((StartupLocaleResolution) -> Unit)? = null,
+        shouldRefreshNotifications: (StartupLocaleResolution) -> Boolean = { it.shouldPersistLanguage }
+    ): LocaleReconciliationResult? = mutex.withLock {
+        val currentStored = readStoredLanguage() ?: return@withLock null
+        val currentSynced = readSystemLocaleSynced() ?: return@withLock null
+        val resolution = resolveStartupLocale(
+            systemState = systemState,
+            storedLanguage = currentStored,
+            systemLocaleSynced = currentSynced,
+            deviceSystemLanguage = deviceSystemLanguage
+        )
+        if (resolution.shouldPersistLanguage || resolution.shouldPersistSystemLocaleSynced) {
+            onBeforePersist?.invoke(resolution)
+            var refreshed = false
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                persistLocale(resolution.effectiveLanguage, resolution.targetSystemLocaleSynced)
+                if (shouldRefreshNotifications(resolution)) {
+                    applyContextAndRefreshNotifications(resolution.effectiveLanguage)
+                    refreshed = true
+                }
+            }
+            LocaleReconciliationResult(resolution = resolution, didRefreshNotifications = refreshed)
+        } else {
+            writeCache(resolution.effectiveLanguage, resolution.targetSystemLocaleSynced)
+            var refreshed = false
+            if (shouldRefreshNotifications(resolution)) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    applyContextAndRefreshNotifications(resolution.effectiveLanguage)
+                    refreshed = true
+                }
+            }
+            LocaleReconciliationResult(resolution = resolution, didRefreshNotifications = refreshed)
+        }
+    }
 
     /**
      * Parses a raw language tag into a canonical supported MountX language code,

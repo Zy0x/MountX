@@ -43,9 +43,115 @@ class MountXApp : Application() {
         }
     }
 
+    private val appScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val localeReconcileMutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile
+    private var lastObservedSystemLocaleState: app.mountx.util.AppLocaleHelper.SystemAppLocaleState =
+        app.mountx.util.AppLocaleHelper.SystemAppLocaleState.Unavailable
+
     companion object {
         lateinit var instance: MountXApp
             private set
+    }
+
+    /**
+     * Reconciles Android 13+ per-app locale state with DataStore, application resources,
+     * notification channels, and the active ongoing mount notification.
+     * Serialized via [localeReconcileMutex] so concurrent lifecycle paths never duplicate refreshes.
+     */
+    suspend fun reconcileLocaleWithSystem(
+        systemState: app.mountx.util.AppLocaleHelper.SystemAppLocaleState,
+        onBeforePersist: ((app.mountx.util.AppLocaleHelper.StartupLocaleResolution) -> Unit)? = null,
+        shouldRefreshNotifications: (app.mountx.util.AppLocaleHelper.StartupLocaleResolution) -> Boolean = { it.shouldPersistLanguage }
+    ): app.mountx.util.AppLocaleHelper.LocaleReconciliationResult? {
+        return app.mountx.util.AppLocaleHelper.reconcileLocaleWithStore(
+            mutex = localeReconcileMutex,
+            systemState = systemState,
+            deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage(),
+            readStoredLanguage = {
+                try {
+                    appPreferences.language.first()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    app.mountx.util.AppLogger.warn("MountXApp", "Failed to read stored language: ${e.message}")
+                    null
+                }
+            },
+            readSystemLocaleSynced = {
+                try {
+                    appPreferences.systemLocaleSynced.first()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    app.mountx.util.AppLogger.warn("MountXApp", "Failed to read locale sync state: ${e.message}")
+                    null
+                }
+            },
+            persistLocale = { lang, syncedToSystem ->
+                try {
+                    appPreferences.setLanguageWithSyncState(lang = lang, syncedToSystem = syncedToSystem)
+                } catch (e: Exception) {
+                    app.mountx.util.AppLogger.warn("MountXApp", "Failed to persist reconciled locale: ${e.message}")
+                }
+                lastObservedSystemLocaleState = systemState
+            },
+            writeCache = { lang, syncedToSystem ->
+                val cachedLang = app.mountx.util.AppLocaleHelper.readCachedLanguage(this@MountXApp)
+                val cachedSynced = app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this@MountXApp)
+                if (cachedLang != lang || cachedSynced != syncedToSystem) {
+                    app.mountx.util.AppLocaleHelper.writeLocaleCache(this@MountXApp, lang, syncedToSystem)
+                }
+                lastObservedSystemLocaleState = systemState
+            },
+            applyContextAndRefreshNotifications = { lang ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MountXApp, lang)
+                }
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    mountNotificationManager.createNotificationChannels()
+                }
+                mountNotificationManager.syncActiveMountNotification()
+            },
+            onBeforePersist = onBeforePersist,
+            shouldRefreshNotifications = shouldRefreshNotifications
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val liveSystemState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
+        val cachedLang = app.mountx.util.AppLocaleHelper.readCachedLanguage(this)
+        val cachedSynced = app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this)
+        val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+            systemState = liveSystemState,
+            storedLanguage = cachedLang,
+            systemLocaleSynced = cachedSynced,
+            deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+        )
+        // Re-apply MountX locale on top of OS config changes (protects API 29-32 and un-synced
+        // API 33+ states from reverting Application resources back to the system locale).
+        app.mountx.util.AppLocaleHelper.applyLocaleToContext(
+            this,
+            resolution.effectiveLanguage,
+            newConfig
+        )
+        val previousState = lastObservedSystemLocaleState
+        lastObservedSystemLocaleState = liveSystemState
+        if (app.mountx.util.AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = previousState,
+                currentSystemState = liveSystemState,
+                cachedLanguage = cachedLang
+            )
+        ) {
+            appScope.launch {
+                try {
+                    reconcileLocaleWithSystem(liveSystemState)
+                } catch (e: Exception) {
+                    app.mountx.util.AppLogger.warn("MountXApp", "Config-change locale reconciliation failed: ${e.message}")
+                }
+            }
+        }
     }
 
     override fun onCreate() {
@@ -54,6 +160,7 @@ class MountXApp : Application() {
         // Apply per-app system locale (Android 13+) or synchronous cached preference immediately
         // so cold-start services/notifications render in the user's language before DataStore loads.
         val initialSystemState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
+        lastObservedSystemLocaleState = initialSystemState
         val cachedLang = app.mountx.util.AppLocaleHelper.readCachedLanguage(this)
         val cachedSynced = app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this)
         val initialResolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
@@ -84,7 +191,7 @@ class MountXApp : Application() {
         // 2. Room DB connection warmup (SQLite WAL init)
         // 3. DataStore first-read warm (disk I/O, Protobuf decode)
         // 4. RootDetector cache population
-        CoroutineScope(Dispatchers.IO).launch {
+        appScope.launch {
             try {
                 // Fire all warmups concurrently
                 val shellWarm = async {
@@ -116,45 +223,16 @@ class MountXApp : Application() {
         systemSyncMonitor.startMonitoring()
 
         // Asynchronously check and synchronize Magisk/KernelSU/APatch module silently
-        CoroutineScope(Dispatchers.IO).launch {
+        appScope.launch {
             try {
-                val storedLang = runCatching { appPreferences.language.first() }
-                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "Failed to read stored language: ${it.message}") }
-                    .getOrNull()
-                val storedSynced = runCatching { appPreferences.systemLocaleSynced.first() }
-                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "Failed to read locale sync state: ${it.message}") }
-                    .getOrNull()
                 val liveSystemState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this@MountXApp)
-                if (storedLang != null && storedSynced != null) {
-                    val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
-                        systemState = liveSystemState,
-                        storedLanguage = storedLang,
-                        systemLocaleSynced = storedSynced,
-                        deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
-                    )
-                    if (resolution.shouldPersistLanguage || resolution.shouldPersistSystemLocaleSynced) {
-                        runCatching {
-                            appPreferences.setLanguageWithSyncState(
-                                lang = resolution.effectiveLanguage,
-                                syncedToSystem = resolution.targetSystemLocaleSynced
-                            )
-                        }.onFailure {
-                            app.mountx.util.AppLogger.warn("MountXApp", "Failed to persist reconciled locale: ${it.message}")
-                        }
-                    } else if (cachedLang != resolution.effectiveLanguage || cachedSynced != resolution.targetSystemLocaleSynced) {
-                        app.mountx.util.AppLocaleHelper.writeLocaleCache(
-                            this@MountXApp,
-                            resolution.effectiveLanguage,
-                            resolution.targetSystemLocaleSynced
-                        )
+                reconcileLocaleWithSystem(
+                    systemState = liveSystemState,
+                    shouldRefreshNotifications = { resolution ->
+                        resolution.shouldPersistLanguage ||
+                            resolution.effectiveLanguage != initialResolution.effectiveLanguage
                     }
-                    if (resolution.effectiveLanguage != initialResolution.effectiveLanguage) {
-                        kotlinx.coroutines.withContext(Dispatchers.Main) {
-                            app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MountXApp, resolution.effectiveLanguage)
-                        }
-                        mountNotificationManager.createNotificationChannels()
-                    }
-                }
+                )
                 ModuleManager.checkAndSyncModuleSilently(this@MountXApp)
                 mountNotificationManager.syncActiveMountNotification()
             } catch (e: Exception) {

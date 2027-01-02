@@ -6,6 +6,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 
 class AppLocaleHelperTest {
 
@@ -232,5 +239,243 @@ class AppLocaleHelperTest {
         val (badPrimary, badFallback) = AppLocaleHelper.resolveLocalePair("xx-YY")
         assertEquals(Locale.US, badPrimary)
         assertEquals(Locale.UK, badFallback)
+    }
+
+    @Test
+    fun shouldReconcileOnConfigurationChangeDetectsOnlyLocaleTransitionsAndMissingCache() {
+        assertTrue(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Set("en"),
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+                cachedLanguage = "en"
+            )
+        )
+        assertTrue(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Empty,
+                cachedLanguage = "zh-CN"
+            )
+        )
+        assertTrue(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Empty,
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Set("id"),
+                cachedLanguage = "en"
+            )
+        )
+        assertTrue(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Unavailable,
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Unavailable,
+                cachedLanguage = null
+            )
+        )
+        assertFalse(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+                cachedLanguage = "zh-CN"
+            )
+        )
+        assertFalse(
+            AppLocaleHelper.shouldReconcileOnConfigurationChange(
+                previousSystemState = AppLocaleHelper.SystemAppLocaleState.Unavailable,
+                currentSystemState = AppLocaleHelper.SystemAppLocaleState.Unavailable,
+                cachedLanguage = "id"
+            )
+        )
+    }
+
+    @Test
+    fun reconcileLocaleWithStoreRefreshesOnceOnOsChangeAndReset() = runBlocking {
+        val mutex = Mutex()
+        var storedLang = "en"
+        var synced = true
+        var cachedLang = "en"
+        var cachedSynced = true
+        val refreshes = mutableListOf<String>()
+        val persists = mutableListOf<Pair<String, Boolean>>()
+
+        suspend fun runOnce(
+            state: AppLocaleHelper.SystemAppLocaleState,
+            deviceLang: String = "en"
+        ) = AppLocaleHelper.reconcileLocaleWithStore(
+            mutex = mutex,
+            systemState = state,
+            deviceSystemLanguage = deviceLang,
+            readStoredLanguage = { storedLang },
+            readSystemLocaleSynced = { synced },
+            persistLocale = { lang, isSynced ->
+                storedLang = lang
+                synced = isSynced
+                cachedLang = lang
+                cachedSynced = isSynced
+                persists += lang to isSynced
+            },
+            writeCache = { lang, isSynced ->
+                cachedLang = lang
+                cachedSynced = isSynced
+            },
+            applyContextAndRefreshNotifications = { lang -> refreshes += lang }
+        )
+
+        // 1. OS per-app locale change (en -> zh-CN) refreshes once
+        val first = runOnce(AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"))
+        assertTrue(first!!.didRefreshNotifications)
+        assertEquals(listOf("zh-CN" to true), persists)
+        assertEquals(listOf("zh-CN"), refreshes)
+
+        // 2. Subsequent MainActivity reconciliation sees stored == zh-CN -> no duplicate refresh
+        val duplicate = runOnce(AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"))
+        assertFalse(duplicate!!.didRefreshNotifications)
+        assertEquals(listOf("zh-CN" to true), persists)
+        assertEquals(listOf("zh-CN"), refreshes)
+
+        // 3. OS reset to System default while device locale is id -> persists ("id", false) and refreshes once
+        val reset = runOnce(AppLocaleHelper.SystemAppLocaleState.Empty, deviceLang = "id")
+        assertTrue(reset!!.didRefreshNotifications)
+        assertEquals("id", storedLang)
+        assertFalse(synced)
+        assertEquals(listOf("zh-CN" to true, "id" to false), persists)
+        assertEquals(listOf("zh-CN", "id"), refreshes)
+
+        // 4. SettingsViewModel.resetSettings() window (Empty, stored=en, synced=false, device=id)
+        storedLang = "en"
+        synced = false
+        val postReset = runOnce(AppLocaleHelper.SystemAppLocaleState.Empty, deviceLang = "id")
+        assertFalse(postReset!!.didRefreshNotifications)
+        assertEquals("en", storedLang)
+        assertFalse(synced)
+        assertEquals(2, persists.size)
+        assertEquals(2, refreshes.size)
+
+        // 5. SettingsViewModel.applyLanguageInternal() window (Set("zh-CN"), stored="zh-CN", synced=false)
+        storedLang = "zh-CN"
+        synced = false
+        val inAppWindow = runOnce(AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"), deviceLang = "id")
+        assertFalse(inAppWindow!!.didRefreshNotifications)
+        assertTrue(synced)
+        assertEquals(listOf("zh-CN" to true, "id" to false, "zh-CN" to true), persists)
+        assertEquals(2, refreshes.size)
+        assertEquals("zh-CN", cachedLang)
+        assertTrue(cachedSynced)
+    }
+
+    @Test
+    fun reconcileLocaleWithStoreCompletesRefreshWhenCallerCancelledAndSerializesRaces() = runBlocking {
+        // 1. Cancellation after commit still finishes context update & notification refresh
+        val cancelMutex = Mutex()
+        val persistStarted = CompletableDeferred<Unit>()
+        val allowPersistFinish = CompletableDeferred<Unit>()
+        var storedLang = "en"
+        var synced = true
+        val refreshedAfterCancel = mutableListOf<String>()
+
+        val job = launch(Dispatchers.Default) {
+            AppLocaleHelper.reconcileLocaleWithStore(
+                mutex = cancelMutex,
+                systemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+                deviceSystemLanguage = "en",
+                readStoredLanguage = { storedLang },
+                readSystemLocaleSynced = { synced },
+                persistLocale = { lang, isSynced ->
+                    persistStarted.complete(Unit)
+                    allowPersistFinish.await()
+                    storedLang = lang
+                    synced = isSynced
+                },
+                writeCache = { _, _ -> },
+                applyContextAndRefreshNotifications = { lang ->
+                    refreshedAfterCancel += lang
+                }
+            )
+        }
+        persistStarted.await()
+        job.cancel(CancellationException("Activity destroyed during locale transition"))
+        allowPersistFinish.complete(Unit)
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals("zh-CN", storedLang)
+        assertTrue(synced)
+        assertEquals(listOf("zh-CN"), refreshedAfterCancel)
+
+        // 2. Concurrent MountXApp + MainActivity race executes persist & refresh exactly once
+        val raceMutex = Mutex()
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        var raceStored = "en"
+        var raceSynced = true
+        var persistCount = 0
+        var refreshCount = 0
+
+        suspend fun raceCall() = AppLocaleHelper.reconcileLocaleWithStore(
+            mutex = raceMutex,
+            systemState = AppLocaleHelper.SystemAppLocaleState.Set("id"),
+            deviceSystemLanguage = "en",
+            readStoredLanguage = { raceStored },
+            readSystemLocaleSynced = { raceSynced },
+            persistLocale = { lang, isSynced ->
+                persistCount++
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                raceStored = lang
+                raceSynced = isSynced
+            },
+            writeCache = { _, _ -> },
+            applyContextAndRefreshNotifications = {
+                refreshCount++
+            }
+        )
+
+        val a = async(Dispatchers.Default) { raceCall() }
+        firstEntered.await()
+        val b = async(Dispatchers.Default) { raceCall() }
+        releaseFirst.complete(Unit)
+        val resA = a.await()!!
+        val resB = b.await()!!
+
+        assertEquals(1, persistCount)
+        assertEquals(1, refreshCount)
+        assertTrue(resA.didRefreshNotifications xor resB.didRefreshNotifications)
+        assertEquals("id", raceStored)
+        assertTrue(raceSynced)
+    }
+
+    @Test
+    fun reconcileLocaleWithStoreAbortsOnNullStoreReadAndHandlesColdStartCacheMiss() = runBlocking {
+        var persisted = false
+        var refreshed = mutableListOf<String>()
+
+        val aborted = AppLocaleHelper.reconcileLocaleWithStore(
+            mutex = Mutex(),
+            systemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+            deviceSystemLanguage = "en",
+            readStoredLanguage = { null },
+            readSystemLocaleSynced = { true },
+            persistLocale = { _, _ -> persisted = true },
+            writeCache = { _, _ -> },
+            applyContextAndRefreshNotifications = { lang -> refreshed += lang }
+        )
+        assertNull(aborted)
+        assertFalse(persisted)
+        assertTrue(refreshed.isEmpty())
+
+        // Cold-start cache miss: initialResolution was "en", DataStore has "id", synced=false
+        val cacheMiss = AppLocaleHelper.reconcileLocaleWithStore(
+            mutex = Mutex(),
+            systemState = AppLocaleHelper.SystemAppLocaleState.Empty,
+            deviceSystemLanguage = "en",
+            readStoredLanguage = { "id" },
+            readSystemLocaleSynced = { false },
+            persistLocale = { _, _ -> persisted = true },
+            writeCache = { _, _ -> },
+            applyContextAndRefreshNotifications = { lang -> refreshed += lang },
+            shouldRefreshNotifications = { it.shouldPersistLanguage || it.effectiveLanguage != "en" }
+        )
+        assertFalse(persisted)
+        assertTrue(cacheMiss!!.didRefreshNotifications)
+        assertEquals(listOf("id"), refreshed)
     }
 }

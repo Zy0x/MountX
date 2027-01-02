@@ -117,8 +117,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        systemLocaleState = prepareLocaleForServiceStart()
         handleShortcutIntent(intent)
-        systemLocaleState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
 
         setContent {
             val themeMode by appPreferences.themeMode.collectAsState(initial = app.mountx.util.ThemeMode.SYSTEM)
@@ -147,38 +147,21 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(systemLocaleState) {
                 val currentState = systemLocaleState
                 try {
-                    val currentStored = appPreferences.language.first()
-                    val currentSynced = appPreferences.systemLocaleSynced.first()
-                    val liveDeviceLang = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
-                    val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+                    val result = (this@MainActivity.application as MountXApp).reconcileLocaleWithSystem(
                         systemState = currentState,
-                        storedLanguage = currentStored,
-                        systemLocaleSynced = currentSynced,
-                        deviceSystemLanguage = liveDeviceLang
-                    )
-                    if (resolution.shouldPersistLanguage || resolution.shouldPersistSystemLocaleSynced) {
-                        pendingOverrideLanguage = resolution.effectiveLanguage
-                        appPreferences.setLanguageWithSyncState(
-                            lang = resolution.effectiveLanguage,
-                            syncedToSystem = resolution.targetSystemLocaleSynced
-                        )
-                        if (resolution.shouldPersistLanguage) {
-                            app.mountx.util.AppLocaleHelper.applyLocaleToContext(
-                                this@MainActivity.applicationContext,
-                                resolution.effectiveLanguage
-                            )
-                            mountNotificationManager.createNotificationChannels()
-                            mountNotificationManager.syncActiveMountNotification()
+                        onBeforePersist = { resolution ->
+                            pendingOverrideLanguage = resolution.effectiveLanguage
                         }
+                    )
+                    if (result != null &&
+                        (result.resolution.shouldPersistLanguage || result.resolution.shouldPersistSystemLocaleSynced)
+                    ) {
                         androidx.compose.runtime.withFrameNanos { }
-                    } else {
-                        app.mountx.util.AppLocaleHelper.writeLocaleCache(
-                            this@MainActivity,
-                            resolution.effectiveLanguage,
-                            resolution.targetSystemLocaleSynced
-                        )
                     }
-                } catch (_: Exception) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    app.mountx.util.AppLogger.warn("MainActivity", "Locale reconciliation failed: ${e.message}")
                 } finally {
                     pendingOverrideLanguage = null
                 }
@@ -338,7 +321,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        val latestLocaleState = prepareLocaleForServiceStart()
+        if (latestLocaleState != systemLocaleState) {
+            systemLocaleState = latestLocaleState
+        }
         handleShortcutIntent(intent)
+    }
+
+    private fun prepareLocaleForServiceStart(): app.mountx.util.AppLocaleHelper.SystemAppLocaleState {
+        val state = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
+        val cachedLang = app.mountx.util.AppLocaleHelper.readCachedLanguage(this)
+        val cachedSynced = app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this)
+        val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+            systemState = state,
+            storedLanguage = cachedLang,
+            systemLocaleSynced = cachedSynced,
+            deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+        )
+        app.mountx.util.AppLocaleHelper.applyLocaleToContext(applicationContext, resolution.effectiveLanguage)
+        return state
     }
 
     private fun handleShortcutIntent(intent: android.content.Intent?) {
