@@ -414,8 +414,32 @@ class SettingsViewModel @Inject constructor(
                 if (mode == ImportMode.REPLACE_ALL) {
                     val prefsObj = rootObj.optJSONObject("preferences")
                     if (prefsObj != null) {
-                        prefsObj.optString("sdBasePath").ifBlank { null }?.let { appPreferences.setSdBasePath(it) }
-                        prefsObj.optString("sdBlockDevice").ifBlank { null }?.let { appPreferences.setSdBlockDevice(it) }
+                        if (prefsObj.has("sdBasePath") && !prefsObj.isNull("sdBasePath")) {
+                            val rawPath = prefsObj.opt("sdBasePath")
+                            if (rawPath is String && rawPath.isNotBlank()) {
+                                val normalizedPath = rawPath.trim().trimEnd('/').ifEmpty { "/" }
+                                if (isValidImportedSdBasePath(normalizedPath)) {
+                                    appPreferences.setSdBasePath(normalizedPath)
+                                } else {
+                                    AppLogger.warn("Portability", "Skipping invalid sdBasePath: ${AppLocaleHelper.sanitizeLogToken(rawPath, 64)}")
+                                }
+                            } else if (rawPath !is String) {
+                                AppLogger.warn("Portability", "Skipping non-string sdBasePath (${rawPath?.javaClass?.simpleName ?: "unknown"})")
+                            }
+                        }
+                        if (prefsObj.has("sdBlockDevice") && !prefsObj.isNull("sdBlockDevice")) {
+                            val rawDev = prefsObj.opt("sdBlockDevice")
+                            if (rawDev is String && rawDev.isNotBlank()) {
+                                val trimmedDev = rawDev.trim()
+                                if (isValidImportedBlockDevice(trimmedDev)) {
+                                    appPreferences.setSdBlockDevice(trimmedDev)
+                                } else {
+                                    AppLogger.warn("Portability", "Skipping invalid sdBlockDevice: ${AppLocaleHelper.sanitizeLogToken(rawDev, 64)}")
+                                }
+                            } else if (rawDev !is String) {
+                                AppLogger.warn("Portability", "Skipping non-string sdBlockDevice (${rawDev?.javaClass?.simpleName ?: "unknown"})")
+                            }
+                        }
                         if (prefsObj.has("autoMountOnBoot")) {
                             appPreferences.setAutoMountOnBoot(prefsObj.getBoolean("autoMountOnBoot"))
                         }
@@ -579,5 +603,33 @@ class SettingsViewModel @Inject constructor(
         if (path.contains("..")) return false
         val dangerousChars = setOf(';', '&', '|', '`', '$', '\n', '\r', '\t', '<', '>', '\\')
         return path.none { it in dangerousChars }
+    }
+
+    companion object {
+        private val IMPORTED_SD_BASE_REGEX = Regex("^/[A-Za-z0-9._/-]+$")
+        private val IMPORTED_BLOCK_DEV_REGEX = Regex("^/dev/block/[A-Za-z0-9_./:,-]+$")
+        private val FORBIDDEN_SD_BASE_PREFIXES = listOf(
+            "/system", "/vendor", "/product", "/odm", "/etc",
+            "/proc", "/sys", "/bin", "/sbin", "/apex",
+            "/data/data", "/data/app", "/data/adb", "/data/system"
+        )
+
+        internal fun isValidImportedSdBasePath(rawPath: String): Boolean {
+            val trimmed = rawPath.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("/")) return false
+            val normalized = trimmed.trimEnd('/')
+            if (normalized.isEmpty()) return false
+            if (normalized.contains("..") || normalized.contains("//")) return false
+            if (!IMPORTED_SD_BASE_REGEX.matches(normalized)) return false
+            return FORBIDDEN_SD_BASE_PREFIXES.none { prefix ->
+                normalized == prefix || normalized.startsWith("$prefix/")
+            }
+        }
+
+        internal fun isValidImportedBlockDevice(rawDev: String): Boolean {
+            val trimmed = rawDev.trim()
+            if (trimmed.isEmpty() || trimmed.contains("..") || trimmed.contains("//")) return false
+            return IMPORTED_BLOCK_DEV_REGEX.matches(trimmed)
+        }
     }
 }

@@ -19,6 +19,7 @@
     <string name="settings_portability_import">Import Snapshot</string>
     <string name="settings_portability_import_dialog_title">Import Snapshot Configuration</string>
     <string name="settings_portability_import_dialog_msg">Backup file contains %1$d app(s) from %2$s.</string>
+    <string name="settings_portability_import_apps_preview">Apps: %1$s</string>
     <string name="settings_portability_merge_btn">Merge Existing</string>
     <string name="settings_portability_merge_desc">Add new apps from backup without touching existing configured apps.</string>
     <string name="settings_portability_replace_btn">Replace All</string>

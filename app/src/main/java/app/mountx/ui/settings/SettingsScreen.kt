@@ -775,7 +775,7 @@ fun SettingsScreen(
                     if (summary.appNames.isNotEmpty()) {
                         val preview = summary.appNames.take(5).joinToString(", ") + if (summary.appNames.size > 5) "..." else ""
                         Text(
-                            text = "Aplikasi: $preview",
+                            text = stringResource(R.string.settings_portability_import_apps_preview, preview),
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.primary
                         )

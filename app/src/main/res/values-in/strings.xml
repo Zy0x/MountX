@@ -17,6 +17,7 @@
     <string name="settings_portability_import">Impor Snapshot</string>
     <string name="settings_portability_import_dialog_title">Impor Konfigurasi Snapshot</string>
     <string name="settings_portability_import_dialog_msg">Berkas cadangan berisi %1$d aplikasi dari perangkat %2$s.</string>
+    <string name="settings_portability_import_apps_preview">Aplikasi: %1$s</string>
     <string name="settings_portability_merge_btn">Gabungkan Data</string>
     <string name="settings_portability_merge_desc">Tambahkan aplikasi baru dari cadangan tanpa mengubah aplikasi yang sudah ada.</string>
     <string name="settings_portability_replace_btn">Ganti Semua</string>

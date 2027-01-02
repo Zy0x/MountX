@@ -14,6 +14,7 @@
     <string name="settings_portability_import">导入配置</string>
     <string name="settings_portability_import_dialog_title">导入配置备份</string>
     <string name="settings_portability_import_dialog_msg">备份文件包含来自 %2$s 的 %1$d 个应用。</string>
+    <string name="settings_portability_import_apps_preview">应用：%1$s</string>
     <string name="settings_portability_merge_btn">合并现有配置</string>
     <string name="settings_portability_merge_desc">从备份添加新应用，不修改已配置的应用。</string>
     <string name="settings_portability_replace_btn">全部替换</string>
