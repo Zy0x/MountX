@@ -26,6 +26,7 @@ class AppPreferences @Inject constructor(
     companion object {
         val KEY_THEME = stringPreferencesKey("theme_mode")
         val KEY_LANGUAGE = stringPreferencesKey("language")
+        val KEY_SYSTEM_LOCALE_SYNCED = booleanPreferencesKey("system_locale_synced")
         val KEY_SD_BASE_PATH = stringPreferencesKey("sd_base_path")
         val KEY_SD_BLOCK_DEVICE = stringPreferencesKey("sd_block_device")
         val KEY_AUTO_MOUNT = booleanPreferencesKey("auto_mount_on_boot")
@@ -67,6 +68,10 @@ class AppPreferences @Inject constructor(
 
     val language: Flow<String> = context.dataStore.data.map { prefs ->
         AppLocaleHelper.normalizeLanguageTag(prefs[KEY_LANGUAGE])
+    }
+
+    val systemLocaleSynced: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[KEY_SYSTEM_LOCALE_SYNCED] ?: false
     }
 
     val sdBasePath: Flow<String> = context.dataStore.data.map { prefs ->
@@ -114,6 +119,21 @@ class AppPreferences @Inject constructor(
     suspend fun setLanguage(lang: String) {
         val normalized = AppLocaleHelper.parseSupportedLanguageOrNull(lang) ?: return
         context.dataStore.edit { it[KEY_LANGUAGE] = normalized }
+        AppLocaleHelper.writeLocaleCache(context, normalized)
+    }
+
+    suspend fun setSystemLocaleSynced(synced: Boolean) {
+        context.dataStore.edit { it[KEY_SYSTEM_LOCALE_SYNCED] = synced }
+        AppLocaleHelper.writeCachedSystemLocaleSynced(context, synced)
+    }
+
+    suspend fun setLanguageWithSyncState(lang: String, syncedToSystem: Boolean) {
+        val normalized = AppLocaleHelper.parseSupportedLanguageOrNull(lang) ?: return
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LANGUAGE] = normalized
+            prefs[KEY_SYSTEM_LOCALE_SYNCED] = syncedToSystem
+        }
+        AppLocaleHelper.writeLocaleCache(context, normalized, syncedToSystem)
     }
 
     suspend fun setSdBasePath(path: String) {
@@ -194,6 +214,7 @@ class AppPreferences @Inject constructor(
         context.dataStore.edit { prefs ->
             prefs.clear()
         }
+        AppLocaleHelper.clearLocaleCache(context)
     }
 }
 

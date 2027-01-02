@@ -17,6 +17,7 @@ import app.mountx.data.model.UpdateInfo
 import app.mountx.data.repository.AppRepository
 import app.mountx.data.rescue.EmergencyRescueManager
 import app.mountx.root.RootShell
+import app.mountx.service.MountNotificationManager
 import app.mountx.util.AppLocaleHelper
 import app.mountx.util.AppLogger
 import app.mountx.util.AppPreferences
@@ -56,6 +57,7 @@ class SettingsViewModel @Inject constructor(
     private val appRepository: AppRepository,
     private val emergencyRescueManager: EmergencyRescueManager,
     private val updateChecker: UpdateChecker,
+    private val mountNotificationManager: MountNotificationManager,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -178,11 +180,22 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { appPreferences.setThemeMode(mode) }
     }
 
+    private suspend fun applyLanguageInternal(canonicalLang: String) {
+        val previousLang = appPreferences.language.first()
+        appPreferences.setLanguage(canonicalLang)
+        val synced = AppLocaleHelper.applySystemAppLocale(context, canonicalLang)
+        appPreferences.setSystemLocaleSynced(synced)
+        AppLocaleHelper.applyLocaleToContext(context, canonicalLang)
+        if (previousLang != canonicalLang) {
+            mountNotificationManager.createNotificationChannels()
+            mountNotificationManager.syncActiveMountNotification()
+        }
+    }
+
     fun setLanguage(lang: String) {
         val normalized = AppLocaleHelper.parseSupportedLanguageOrNull(lang) ?: return
         viewModelScope.launch {
-            appPreferences.setLanguage(normalized)
-            AppLocaleHelper.applySystemAppLocale(context, normalized)
+            applyLanguageInternal(normalized)
         }
     }
 
@@ -204,8 +217,14 @@ class SettingsViewModel @Inject constructor(
 
     fun resetSettings() {
         viewModelScope.launch {
+            val previousLang = appPreferences.language.first()
             appPreferences.resetDefaults()
             AppLocaleHelper.applySystemAppLocale(context, null)
+            AppLocaleHelper.applyLocaleToContext(context, AppLocaleHelper.DEFAULT_LANGUAGE)
+            if (previousLang != AppLocaleHelper.DEFAULT_LANGUAGE) {
+                mountNotificationManager.createNotificationChannels()
+                mountNotificationManager.syncActiveMountNotification()
+            }
         }
     }
 
@@ -389,6 +408,7 @@ class SettingsViewModel @Inject constructor(
 
                 val currentSdBase = appPreferences.sdBasePath.first()
                 val rootObj = JSONObject(content.trim())
+                var pendingImportLanguage: String? = null
 
                 // 1. If REPLACE_ALL, restore preferences
                 if (mode == ImportMode.REPLACE_ALL) {
@@ -404,13 +424,22 @@ class SettingsViewModel @Inject constructor(
                                 appPreferences.setConflictStrategy(cs)
                             }
                         }
-                        prefsObj.optString("language").ifBlank { null }?.let { rawLang ->
-                            val validLang = AppLocaleHelper.parseSupportedLanguageOrNull(rawLang)
-                            if (validLang != null) {
-                                setLanguage(validLang)
-                            } else {
-                                val sanitized = rawLang.take(32).replace(Regex("[\\r\\n]"), " ")
-                                AppLogger.warn("Portability", "Skipping unsupported language tag: $sanitized")
+                        if (prefsObj.has("language") && !prefsObj.isNull("language")) {
+                            when (val rawValue = prefsObj.opt("language")) {
+                                is String -> {
+                                    if (rawValue.isNotBlank()) {
+                                        val validLang = AppLocaleHelper.parseSupportedLanguageOrNull(rawValue)
+                                        if (validLang != null) {
+                                            pendingImportLanguage = validLang
+                                        } else {
+                                            val sanitized = AppLocaleHelper.sanitizeLogToken(rawValue)
+                                            AppLogger.warn("Portability", "Skipping unsupported language tag: $sanitized")
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    AppLogger.warn("Portability", "Skipping non-string language value (${rawValue?.javaClass?.simpleName ?: "unknown"})")
+                                }
                             }
                         }
                         prefsObj.optString("themeMode").ifBlank { null }?.let {
@@ -529,6 +558,14 @@ class SettingsViewModel @Inject constructor(
                 appRepository.syncModuleConfig()
                 appRepository.syncDiskCatalog(currentSdBase)
                 _portabilityMessage.value = "SNAPSHOT_IMPORT_OK:$importedCount"
+                _isImporting.value = false
+                // Apply imported locale after state finalizes so Android 13+ Activity recreation
+                // never interrupts remove/import/reconcile work mid-flight.
+                pendingImportLanguage?.let { lang ->
+                    runCatching { applyLanguageInternal(lang) }.onFailure { ex ->
+                        AppLogger.warn("Portability", "Imported snapshot succeeded but failed to apply language: ${ex.message}")
+                    }
+                }
             }.onFailure { ex ->
                 AppLogger.error("Portability", "Snapshot import failed: ${ex.message}")
                 _portabilityMessage.value = ex.message ?: context.getString(R.string.settings_portability_import_failed)

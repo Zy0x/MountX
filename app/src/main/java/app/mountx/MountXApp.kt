@@ -51,11 +51,18 @@ class MountXApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        // Apply per-app system locale immediately on Android 13+, otherwise default to EN
-        // until DataStore preference is loaded below for background notifications/services.
-        val systemAppLang = app.mountx.util.AppLocaleHelper.readSystemAppLocale(this)
-        val initialLang = app.mountx.util.AppLocaleHelper.resolveEffectiveStartupLanguage(systemAppLang, null)
-        app.mountx.util.AppLocaleHelper.applyLocaleToContext(this, initialLang)
+        // Apply per-app system locale (Android 13+) or synchronous cached preference immediately
+        // so cold-start services/notifications render in the user's language before DataStore loads.
+        val initialSystemState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
+        val cachedLang = app.mountx.util.AppLocaleHelper.readCachedLanguage(this)
+        val cachedSynced = app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this)
+        val initialResolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+            systemState = initialSystemState,
+            storedLanguage = cachedLang,
+            systemLocaleSynced = cachedSynced,
+            deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+        )
+        app.mountx.util.AppLocaleHelper.applyLocaleToContext(this, initialResolution.effectiveLanguage)
 
         // Configure libsu for root shell access
         Shell.enableVerboseLogging = BuildConfig.DEBUG
@@ -111,16 +118,42 @@ class MountXApp : Application() {
         // Asynchronously check and synchronize Magisk/KernelSU/APatch module silently
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val storedLang = runCatching { appPreferences.language.first() }.getOrNull()
-                val effectiveLang = app.mountx.util.AppLocaleHelper.resolveEffectiveStartupLanguage(systemAppLang, storedLang)
-                if (systemAppLang != null && storedLang != systemAppLang) {
-                    runCatching { appPreferences.setLanguage(systemAppLang) }
-                }
-                if (effectiveLang != initialLang) {
-                    kotlinx.coroutines.withContext(Dispatchers.Main) {
-                        app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MountXApp, effectiveLang)
+                val storedLang = runCatching { appPreferences.language.first() }
+                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "Failed to read stored language: ${it.message}") }
+                    .getOrNull()
+                val storedSynced = runCatching { appPreferences.systemLocaleSynced.first() }
+                    .onFailure { app.mountx.util.AppLogger.warn("MountXApp", "Failed to read locale sync state: ${it.message}") }
+                    .getOrNull()
+                val liveSystemState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this@MountXApp)
+                if (storedLang != null && storedSynced != null) {
+                    val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+                        systemState = liveSystemState,
+                        storedLanguage = storedLang,
+                        systemLocaleSynced = storedSynced,
+                        deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+                    )
+                    if (resolution.shouldPersistLanguage || resolution.shouldPersistSystemLocaleSynced) {
+                        runCatching {
+                            appPreferences.setLanguageWithSyncState(
+                                lang = resolution.effectiveLanguage,
+                                syncedToSystem = resolution.targetSystemLocaleSynced
+                            )
+                        }.onFailure {
+                            app.mountx.util.AppLogger.warn("MountXApp", "Failed to persist reconciled locale: ${it.message}")
+                        }
+                    } else if (cachedLang != resolution.effectiveLanguage || cachedSynced != resolution.targetSystemLocaleSynced) {
+                        app.mountx.util.AppLocaleHelper.writeLocaleCache(
+                            this@MountXApp,
+                            resolution.effectiveLanguage,
+                            resolution.targetSystemLocaleSynced
+                        )
                     }
-                    mountNotificationManager.createNotificationChannels()
+                    if (resolution.effectiveLanguage != initialResolution.effectiveLanguage) {
+                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                            app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MountXApp, resolution.effectiveLanguage)
+                        }
+                        mountNotificationManager.createNotificationChannels()
+                    }
                 }
                 ModuleManager.checkAndSyncModuleSilently(this@MountXApp)
                 mountNotificationManager.syncActiveMountNotification()

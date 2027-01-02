@@ -25,6 +25,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,36 +197,17 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SettingsSegmentedPill(
-                                selected = themeMode == ThemeMode.LIGHT,
-                                onClick = { viewModel.setThemeMode(ThemeMode.LIGHT) },
-                                text = stringResource(R.string.settings_theme_light),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            )
-                            SettingsSegmentedPill(
-                                selected = themeMode == ThemeMode.DARK,
-                                onClick = { viewModel.setThemeMode(ThemeMode.DARK) },
-                                text = stringResource(R.string.settings_theme_dark),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            )
-                            SettingsSegmentedPill(
-                                selected = themeMode == ThemeMode.SYSTEM,
-                                onClick = { viewModel.setThemeMode(ThemeMode.SYSTEM) },
-                                text = stringResource(R.string.settings_theme_system),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            )
-                        }
+                        val themeOptions = listOf(
+                            ThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
+                            ThemeMode.DARK to stringResource(R.string.settings_theme_dark),
+                            ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system)
+                        )
+                        SettingsSegmentedGroup(
+                            options = themeOptions,
+                            selectedValue = themeMode,
+                            onSelect = { viewModel.setThemeMode(it) },
+                            minPillWidthDp = 84f
+                        )
                         Spacer(modifier = Modifier.height(14.dp))
                         val displayScaleMode by MountXDisplayScale.modeFlow.collectAsState()
                         Text(
@@ -240,27 +225,18 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(
-                                MountXDisplayScale.MODE_STABILIZED to R.string.settings_display_scale_stabilized,
-                                MountXDisplayScale.MODE_COMPACT to R.string.settings_display_scale_compact,
-                                MountXDisplayScale.MODE_LARGE to R.string.settings_display_scale_large,
-                                MountXDisplayScale.MODE_SYSTEM to R.string.settings_display_scale_system
-                            ).forEach { (mode, labelRes) ->
-                                SettingsSegmentedPill(
-                                    selected = displayScaleMode == mode,
-                                    onClick = { MountXDisplayScale.setMode(context, mode) },
-                                    text = stringResource(labelRes),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 44.dp)
-                                )
-                            }
-                        }
+                        val scaleOptions = listOf(
+                            MountXDisplayScale.MODE_STABILIZED to stringResource(R.string.settings_display_scale_stabilized),
+                            MountXDisplayScale.MODE_COMPACT to stringResource(R.string.settings_display_scale_compact),
+                            MountXDisplayScale.MODE_LARGE to stringResource(R.string.settings_display_scale_large),
+                            MountXDisplayScale.MODE_SYSTEM to stringResource(R.string.settings_display_scale_system)
+                        )
+                        SettingsSegmentedGroup(
+                            options = scaleOptions,
+                            selectedValue = displayScaleMode,
+                            onSelect = { MountXDisplayScale.setMode(context, it) },
+                            minPillWidthDp = 68f
+                        )
                     }
                 }
             }
@@ -276,48 +252,16 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         val languageOptions = listOf(
-                            "en" to R.string.settings_language_en,
-                            "id" to R.string.settings_language_id,
-                            "zh-CN" to R.string.settings_language_zh
+                            "en" to stringResource(R.string.settings_language_en),
+                            "id" to stringResource(R.string.settings_language_id),
+                            "zh-CN" to stringResource(R.string.settings_language_zh)
                         )
-                        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val stackVertically = (maxWidth - 12.dp) / languageOptions.size < 90.dp * fontScale
-                            if (stackVertically) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    languageOptions.forEach { (code, labelRes) ->
-                                        SettingsSegmentedPill(
-                                            selected = language == code,
-                                            onClick = { viewModel.setLanguage(code) },
-                                            text = stringResource(labelRes),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 44.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    languageOptions.forEach { (code, labelRes) ->
-                                        SettingsSegmentedPill(
-                                            selected = language == code,
-                                            onClick = { viewModel.setLanguage(code) },
-                                            text = stringResource(labelRes),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 44.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        SettingsSegmentedGroup(
+                            options = languageOptions,
+                            selectedValue = language,
+                            onSelect = { viewModel.setLanguage(it) },
+                            minPillWidthDp = 98f
+                        )
                     }
                 }
             }
@@ -915,6 +859,123 @@ fun SettingsScreen(
     }
 }
 
+internal enum class SegmentedLayoutMode {
+    SINGLE_ROW,
+    TWO_BY_TWO,
+    STACKED_COLUMN
+}
+
+internal fun resolveSegmentedLayoutMode(
+    maxWidthDp: Float,
+    itemCount: Int,
+    fontScale: Float,
+    minPillWidthDp: Float,
+    spacingDp: Float = 6f
+): SegmentedLayoutMode {
+    if (itemCount <= 1) return SegmentedLayoutMode.SINGLE_ROW
+    val effectiveScale = fontScale.coerceAtLeast(1f)
+    val requiredWidth = minPillWidthDp * effectiveScale
+    val singleRowPillWidth = (maxWidthDp - spacingDp * (itemCount - 1)) / itemCount
+    if (singleRowPillWidth >= requiredWidth) {
+        return SegmentedLayoutMode.SINGLE_ROW
+    }
+    if (itemCount == 4) {
+        val twoColPillWidth = (maxWidthDp - spacingDp) / 2f
+        if (twoColPillWidth >= requiredWidth) {
+            return SegmentedLayoutMode.TWO_BY_TWO
+        }
+    }
+    return SegmentedLayoutMode.STACKED_COLUMN
+}
+
+@Composable
+private fun <T> SettingsSegmentedGroup(
+    options: List<Pair<T, String>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    minPillWidthDp: Float,
+    modifier: Modifier = Modifier
+) {
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val layoutMode = resolveSegmentedLayoutMode(
+            maxWidthDp = maxWidth.value,
+            itemCount = options.size,
+            fontScale = fontScale,
+            minPillWidthDp = minPillWidthDp
+        )
+        when (layoutMode) {
+            SegmentedLayoutMode.SINGLE_ROW -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEach { (value, label) ->
+                        SettingsSegmentedPill(
+                            selected = selectedValue == value,
+                            onClick = { onSelect(value) },
+                            text = label,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 44.dp)
+                        )
+                    }
+                }
+            }
+            SegmentedLayoutMode.TWO_BY_TWO -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowItems.forEach { (value, label) ->
+                                SettingsSegmentedPill(
+                                    selected = selectedValue == value,
+                                    onClick = { onSelect(value) },
+                                    text = label,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .heightIn(min = 44.dp)
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            SegmentedLayoutMode.STACKED_COLUMN -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEach { (value, label) ->
+                        SettingsSegmentedPill(
+                            selected = selectedValue == value,
+                            onClick = { onSelect(value) },
+                            text = label,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsSegmentedPill(
     selected: Boolean,
@@ -933,7 +994,10 @@ private fun SettingsSegmentedPill(
         shape = RoundedCornerShape(10.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
+        modifier = modifier.semantics {
+            this.selected = selected
+            this.role = Role.RadioButton
+        }
     ) {
         Box(
             modifier = Modifier

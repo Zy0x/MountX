@@ -77,9 +77,16 @@ class MainActivity : ComponentActivity() {
     ) { _ -> }
 
     private var hasCompletedInitialResume = false
+    private var systemLocaleState by mutableStateOf<app.mountx.util.AppLocaleHelper.SystemAppLocaleState>(
+        app.mountx.util.AppLocaleHelper.SystemAppLocaleState.Unavailable
+    )
 
     override fun onResume() {
         super.onResume()
+        val latestLocaleState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
+        if (latestLocaleState != systemLocaleState) {
+            systemLocaleState = latestLocaleState
+        }
         if (!hasCompletedInitialResume) {
             hasCompletedInitialResume = true
             return
@@ -111,34 +118,85 @@ class MainActivity : ComponentActivity() {
         }
 
         handleShortcutIntent(intent)
+        systemLocaleState = app.mountx.util.AppLocaleHelper.readSystemAppLocaleState(this)
 
         setContent {
             val themeMode by appPreferences.themeMode.collectAsState(initial = app.mountx.util.ThemeMode.SYSTEM)
-            val systemAppLocale = remember {
-                app.mountx.util.AppLocaleHelper.readSystemAppLocale(this@MainActivity)
+            val initialCacheLang = remember { app.mountx.util.AppLocaleHelper.readCachedLanguage(this@MainActivity) }
+            val initialCacheSynced = remember { app.mountx.util.AppLocaleHelper.readCachedSystemLocaleSynced(this@MainActivity) }
+            val initialResolution = remember {
+                app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+                    systemState = systemLocaleState,
+                    storedLanguage = initialCacheLang,
+                    systemLocaleSynced = initialCacheSynced,
+                    deviceSystemLanguage = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+                )
             }
-            var pendingSystemLocale by remember { mutableStateOf(systemAppLocale) }
-            val defaultLang = systemAppLocale ?: app.mountx.util.AppLocaleHelper.DEFAULT_LANGUAGE
-            val storedLanguage by appPreferences.language.collectAsState(initial = defaultLang)
-            val language = pendingSystemLocale ?: storedLanguage
+            var pendingOverrideLanguage by remember {
+                mutableStateOf(
+                    if (initialResolution.shouldPersistLanguage || initialResolution.shouldPersistSystemLocaleSynced) {
+                        initialResolution.effectiveLanguage
+                    } else {
+                        null
+                    }
+                )
+            }
+            val storedLanguage by appPreferences.language.collectAsState(initial = initialResolution.effectiveLanguage)
+            val language = pendingOverrideLanguage ?: storedLanguage
 
-            androidx.compose.runtime.LaunchedEffect(systemAppLocale) {
-                val target = systemAppLocale ?: return@LaunchedEffect
+            androidx.compose.runtime.LaunchedEffect(systemLocaleState) {
+                val currentState = systemLocaleState
                 try {
                     val currentStored = appPreferences.language.first()
-                    if (currentStored != target) {
-                        appPreferences.setLanguage(target)
+                    val currentSynced = appPreferences.systemLocaleSynced.first()
+                    val liveDeviceLang = app.mountx.util.AppLocaleHelper.readDeviceSystemLanguage()
+                    val resolution = app.mountx.util.AppLocaleHelper.resolveStartupLocale(
+                        systemState = currentState,
+                        storedLanguage = currentStored,
+                        systemLocaleSynced = currentSynced,
+                        deviceSystemLanguage = liveDeviceLang
+                    )
+                    if (resolution.shouldPersistLanguage || resolution.shouldPersistSystemLocaleSynced) {
+                        pendingOverrideLanguage = resolution.effectiveLanguage
+                        appPreferences.setLanguageWithSyncState(
+                            lang = resolution.effectiveLanguage,
+                            syncedToSystem = resolution.targetSystemLocaleSynced
+                        )
+                        androidx.compose.runtime.withFrameNanos { }
+                    } else {
+                        app.mountx.util.AppLocaleHelper.writeLocaleCache(
+                            this@MainActivity,
+                            resolution.effectiveLanguage,
+                            resolution.targetSystemLocaleSynced
+                        )
                     }
-                    androidx.compose.runtime.withFrameNanos { }
                 } catch (_: Exception) {
                 } finally {
-                    pendingSystemLocale = null
+                    pendingOverrideLanguage = null
                 }
             }
 
-            val localizedContext = remember(language) {
-                val config = app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MainActivity, language)
-                app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MainActivity.applicationContext, language)
+            val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
+            val localizedContext = remember(
+                language,
+                baseConfig.orientation,
+                baseConfig.screenWidthDp,
+                baseConfig.screenHeightDp,
+                baseConfig.smallestScreenWidthDp,
+                baseConfig.densityDpi,
+                baseConfig.fontScale,
+                baseConfig.uiMode,
+                baseConfig.screenLayout
+            ) {
+                val config = app.mountx.util.AppLocaleHelper.applyLocaleToContext(
+                    this@MainActivity,
+                    language,
+                    baseConfig
+                )
+                app.mountx.util.AppLocaleHelper.applyLocaleToContext(
+                    this@MainActivity.applicationContext,
+                    language
+                )
                 LocalizedActivityContext(this@MainActivity, config)
             }
 
