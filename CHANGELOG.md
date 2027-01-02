@@ -5,6 +5,40 @@ All notable changes to MountX will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to Semantic Versioning.
 
+## [2.3.1] - 2027-01-02
+
+### Added
+- **Simplified Chinese Localization (`zh-CN`)**:
+  - Added complete Simplified Chinese translation contributed by `@xiaoniao427` with 1:1 key parity across all 1,500 strings (`values`, `values-id`, `values-in`, and `values-zh-rCN`) and zero format specifier mismatches.
+  - Added Android per-app language metadata (`locales_config.xml`) and updated Settings language selector to cleanly display `EN`, `ID`, and `中文`.
+- **DPI-Immune Display Scaling & Adaptive Layout**:
+  - Added `MountXDisplayScale` with `Locked`, `Compact`, `Large`, and `System` density modes in Settings to preserve crisp proportions across varying DPI configurations.
+  - Added `AdaptiveLayout` metrics, removed the portrait orientation lock, and added seamless orientation and DPI configuration handling with a 760dp width cap in landscape on Settings, About, and Backup & Restore.
+- **Configuration Import Validation**:
+  - Added SD base path validation and a localized import preview dialog before applying imported configuration snapshots.
+
+### Changed
+- **Reliable OS Locale Reconciliation & Notification Refresh**:
+  - Serialized locale reconciliation across `MountXApp` and `MainActivity` with cancellation guards, cold-start locale caching, live configuration tracking, and proper handling of OS system-default language resets.
+  - Refreshed notification channels and active mount notifications immediately when the system locale changes.
+- **Watchdog Backoff, F2FS Tuning & I/O Scheduler Alignment**:
+  - Added exponential remount backoff (`15s` to `300s`) and single-attempt probing after repeated failures in the `service.sh` watchdog, with graceful `TERM` before `kill -9` termination.
+  - Enforced `nodiscard,fsync_mode=nobarrier` across F2FS fallback and remount paths in `service.sh`, `post-fs-data.sh`, and `StorageManager`, deduplicated missing-UUID pre-flight warnings, and aligned `StorageManager` I/O scheduler parameters (`read_expire` 24/50, `write_expire` 250, `writes_starved` 2, `fifo_batch` 64) with `service.sh`.
+- **Accessibility, Touch Targets & Layout Polish**:
+  - Upgraded 70+ buttons, icon buttons, and segmented controls to at least `44dp` touch targets, added missing `contentDescription` labels, prevented navigation bar label clipping on narrow 320dp displays, and improved Settings segmented row wrapping.
+  - Added a trailing newline to default `config.conf` for consistent shell parsing.
+
+### Fixed
+- **Detached Mountpoint Isolation**:
+  - Fixed `AppRepository.refreshMountStatuses()` so a single detached or stale mountpoint row no longer tears down healthy attached bind mounts for the same package, eliminating a 60-second watchdog remount loop.
+- **Updater Security & Version Comparison**:
+  - Hardened `UpdateChecker` with an HTTPS host allowlist, validated redirect hops, pre-release/RC version comparison, and installed signing-certificate SHA-256 verification before executing root `pm install`.
+- **SELinux, Mount Safety & Permission Hardening**:
+  - Narrowed SELinux rules in `module/sepolicy.rule` and `post-fs-data.sh`, scoped `uninstall.sh` and `EmergencyRescueManager` unmounts strictly to `SD_BASE` block devices and loop containers, and protected `MountActionReceiver` with a signature-level internal broadcast permission.
+  - Added volume label sanitization, symlink-resolved protected mount checks, safe SD subpath/package checks, and reduced overly broad `chmod 777` permissions to `775`.
+  - Validated mount preconditions before force-stopping apps and isolated watchdog detach-time stops strictly to apps actively mounted on the detaching block device.
+  - Fixed root/module detection edge cases, `BackupRestoreScreen` status state, Visual Partition Map divider alignment, and silent error handling across `RootShell`, `Apps`, and `Logs`.
+
 ## [2.3.0] - 2026-12-04
 
 ### Added

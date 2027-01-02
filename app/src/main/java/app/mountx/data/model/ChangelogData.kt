@@ -56,12 +56,96 @@ data class ChangelogRelease(
 
 object ChangelogHistory {
     val releases: List<ChangelogRelease> = listOf(
-        // ── v2.3.0 (Latest) ──
+        // ── v2.3.1 (Latest) ──
+        ChangelogRelease(
+            version = "v2.3.1",
+            releaseDate = "02 Jan 2027",
+            summary = "Simplified Chinese Localization, Reliable OS Locale Sync, DPI-Immune Display Scaling, Watchdog Backoff, Detached Mountpoint Isolation & Security Hardening",
+            isLatest = true,
+            categories = listOf(
+                CategoryChange(
+                    category = ChangeCategoryType.ADDED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Simplified Chinese (zh-CN) Localization & Per-App Language Support",
+                            details = listOf(
+                                "Added complete Simplified Chinese localization contributed by @xiaoniao427 with 1:1 parity across 1,500 string keys (EN, ID, IN, zh-CN).",
+                                "Added Android per-app language metadata (locales_config.xml) and updated the Settings selector cleanly for EN, ID, and Chinese."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "DPI-Immune Display Scaling & Adaptive Layout",
+                            details = listOf(
+                                "Added MountXDisplayScale with Locked, Compact, Large, and System modes in Settings for consistent proportions across varying DPI settings.",
+                                "Added AdaptiveLayout metrics, unlocked screen rotation, and capped landscape width at 760dp on Settings, About, and Backup & Restore."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Configuration Import Validation & Localized Preview",
+                            details = listOf(
+                                "Added SD base path validation and a localized import preview dialog before applying imported snapshots."
+                            )
+                        )
+                    )
+                ),
+                CategoryChange(
+                    category = ChangeCategoryType.IMPROVED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Serialized Locale Reconciliation & Notification Channel Refresh",
+                            details = listOf(
+                                "Serialized locale sync across MountXApp and MainActivity with cancellation guards, cold-start caching, live configuration tracking, and OS system-default reset support.",
+                                "Refreshed notification channels and active mount notifications immediately on OS locale change."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Watchdog Remount Backoff, F2FS Fallbacks & I/O Alignment",
+                            details = listOf(
+                                "Added exponential remount backoff (15s to 300s), single-attempt probing after repeated failures, and graceful TERM-before-KILL watchdog termination.",
+                                "Enforced nodiscard and fsync_mode=nobarrier across F2FS fallback/remount paths, deduplicated missing-UUID warnings, and aligned StorageManager I/O scheduler tuning with service.sh."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Accessibility, Touch Targets & Narrow-Screen Polish",
+                            details = listOf(
+                                "Upgraded 70+ buttons, icon buttons, and segmented controls to at least 44dp touch targets and added missing accessibility labels.",
+                                "Fixed 320dp navigation bar label clipping, refined segmented language row layout, and added a trailing newline to default config.conf."
+                            )
+                        )
+                    )
+                ),
+                CategoryChange(
+                    category = ChangeCategoryType.FIXED,
+                    features = listOf(
+                        FeatureChange(
+                            title = "Detached Mountpoint Isolation",
+                            details = listOf(
+                                "Isolated detached/stale mountpoint rows in AppRepository.refreshMountStatuses() so they never unmount healthy attached targets or trigger a 60-second watchdog remount loop."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "Updater Verification & Pre-Release Comparison",
+                            details = listOf(
+                                "Enforced an HTTPS host allowlist, redirect validation, pre-release/RC version comparison, and installed signing-certificate verification before executing root pm install in UpdateChecker."
+                            )
+                        ),
+                        FeatureChange(
+                            title = "SELinux, Mount Safety & Permission Hardening",
+                            details = listOf(
+                                "Narrowed SELinux policies, scoped uninstall/rescue unmounts to SD_BASE and loop containers, protected internal broadcasts with a signature permission, and lowered chmod 777 permissions to 775.",
+                                "Validated mount preconditions before force-stopping apps, isolated detach-time stops to affected mountpoints, and fixed root/module detection and BackupRestoreScreen status state."
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        // ── v2.3.0 ──
         ChangelogRelease(
             version = "v2.3.0",
             releaseDate = "04 Dec 2026",
             summary = "Two-Way App/Module Auto-Sync, Zero-Residue Cleanup, Smart Volume-Key Action Panel, Material 3 Action Icon, Atomic Boot Serialization & Verified I/O Profiles",
-            isLatest = true,
+            isLatest = false,
             categories = listOf(
                 CategoryChange(
                     category = ChangeCategoryType.ADDED,

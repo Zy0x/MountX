@@ -576,7 +576,7 @@ evaluate_apps_health() {
 
 MOD_VER=$(grep -E '^version=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
 MOD_VC=$(grep -E '^versionCode=' "${MODDIR}/module.prop" 2>/dev/null | cut -d= -f2 | tr -d ' \r\t\n')
-[ -z "${MOD_VER}" ] && MOD_VER="v2.3.0"
+[ -z "${MOD_VER}" ] && MOD_VER="v2.3.1"
 [ -z "${MOD_VC}" ] && MOD_VC=0
 
 PRIMARY_SD="/data/sdext2"
