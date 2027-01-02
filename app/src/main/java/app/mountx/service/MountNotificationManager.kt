@@ -191,6 +191,18 @@ class MountNotificationManager @Inject constructor(
             notificationManager.createNotificationChannel(emergencyChannel)
             notificationManager.createNotificationChannel(operationsChannel)
             notificationManager.createNotificationChannel(updatesChannel)
+
+            if (notificationManager.getNotificationChannel(MountService.CHANNEL_ID) != null) {
+                val serviceChannel = NotificationChannel(
+                    MountService.CHANNEL_ID,
+                    context.getString(R.string.notif_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.notif_channel_desc)
+                    setShowBadge(false)
+                }
+                notificationManager.createNotificationChannel(serviceChannel)
+            }
         }
     }
 

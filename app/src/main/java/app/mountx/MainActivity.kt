@@ -162,6 +162,14 @@ class MainActivity : ComponentActivity() {
                             lang = resolution.effectiveLanguage,
                             syncedToSystem = resolution.targetSystemLocaleSynced
                         )
+                        if (resolution.shouldPersistLanguage) {
+                            app.mountx.util.AppLocaleHelper.applyLocaleToContext(
+                                this@MainActivity.applicationContext,
+                                resolution.effectiveLanguage
+                            )
+                            mountNotificationManager.createNotificationChannels()
+                            mountNotificationManager.syncActiveMountNotification()
+                        }
                         androidx.compose.runtime.withFrameNanos { }
                     } else {
                         app.mountx.util.AppLocaleHelper.writeLocaleCache(

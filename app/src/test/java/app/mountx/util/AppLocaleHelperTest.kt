@@ -157,6 +157,44 @@ class AppLocaleHelperTest {
         assertFalse(unavailable.shouldPersistLanguage)
         assertFalse(unavailable.shouldPersistSystemLocaleSynced)
         assertFalse(unavailable.targetSystemLocaleSynced)
+
+        // 7. In-app SettingsViewModel recreation window: language already persisted, sync flag pending
+        // -> must not set shouldPersistLanguage so MainActivity does not duplicate notification refresh
+        val inAppRecreationWindow = AppLocaleHelper.resolveStartupLocale(
+            systemState = AppLocaleHelper.SystemAppLocaleState.Set("zh-CN"),
+            storedLanguage = "zh-CN",
+            systemLocaleSynced = false,
+            deviceSystemLanguage = "en"
+        )
+        assertEquals("zh-CN", inAppRecreationWindow.effectiveLanguage)
+        assertFalse(inAppRecreationWindow.shouldPersistLanguage)
+        assertTrue(inAppRecreationWindow.shouldPersistSystemLocaleSynced)
+        assertTrue(inAppRecreationWindow.targetSystemLocaleSynced)
+
+        // 8. Reset to System default when OS locale already matches stored language
+        // -> clears sync flag without triggering a redundant notification refresh
+        val resetMatchingDevice = AppLocaleHelper.resolveStartupLocale(
+            systemState = AppLocaleHelper.SystemAppLocaleState.Empty,
+            storedLanguage = "en",
+            systemLocaleSynced = true,
+            deviceSystemLanguage = "en"
+        )
+        assertEquals("en", resetMatchingDevice.effectiveLanguage)
+        assertFalse(resetMatchingDevice.shouldPersistLanguage)
+        assertTrue(resetMatchingDevice.shouldPersistSystemLocaleSynced)
+        assertFalse(resetMatchingDevice.targetSystemLocaleSynced)
+
+        // 9. Reset to System default with legacy non-canonical stored tag ("in" vs "id")
+        val resetCanonicalizesLegacyTag = AppLocaleHelper.resolveStartupLocale(
+            systemState = AppLocaleHelper.SystemAppLocaleState.Empty,
+            storedLanguage = "in",
+            systemLocaleSynced = true,
+            deviceSystemLanguage = "id"
+        )
+        assertEquals("id", resetCanonicalizesLegacyTag.effectiveLanguage)
+        assertTrue(resetCanonicalizesLegacyTag.shouldPersistLanguage)
+        assertTrue(resetCanonicalizesLegacyTag.shouldPersistSystemLocaleSynced)
+        assertFalse(resetCanonicalizesLegacyTag.targetSystemLocaleSynced)
     }
 
     @Test
