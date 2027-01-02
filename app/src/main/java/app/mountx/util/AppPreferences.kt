@@ -66,7 +66,7 @@ class AppPreferences @Inject constructor(
     }
 
     val language: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_LANGUAGE] ?: "en"
+        AppLocaleHelper.normalizeLanguageTag(prefs[KEY_LANGUAGE])
     }
 
     val sdBasePath: Flow<String> = context.dataStore.data.map { prefs ->
@@ -112,7 +112,8 @@ class AppPreferences @Inject constructor(
     }
 
     suspend fun setLanguage(lang: String) {
-        context.dataStore.edit { it[KEY_LANGUAGE] = lang }
+        val normalized = AppLocaleHelper.parseSupportedLanguageOrNull(lang) ?: return
+        context.dataStore.edit { it[KEY_LANGUAGE] = normalized }
     }
 
     suspend fun setSdBasePath(path: String) {

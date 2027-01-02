@@ -23,9 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -193,7 +195,8 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             SettingsSegmentedPill(
                                 selected = themeMode == ThemeMode.LIGHT,
@@ -239,7 +242,8 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             listOf(
                                 MountXDisplayScale.MODE_STABILIZED to R.string.settings_display_scale_stabilized,
@@ -271,26 +275,48 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SettingsSegmentedPill(
-                                selected = language == "en",
-                                onClick = { viewModel.setLanguage("en") },
-                                text = stringResource(R.string.settings_language_en),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            )
-                            SettingsSegmentedPill(
-                                selected = language == "id",
-                                onClick = { viewModel.setLanguage("id") },
-                                text = stringResource(R.string.settings_language_id),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            )
+                        val languageOptions = listOf(
+                            "en" to R.string.settings_language_en,
+                            "id" to R.string.settings_language_id,
+                            "zh-CN" to R.string.settings_language_zh
+                        )
+                        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackVertically = (maxWidth - 12.dp) / languageOptions.size < 90.dp * fontScale
+                            if (stackVertically) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    languageOptions.forEach { (code, labelRes) ->
+                                        SettingsSegmentedPill(
+                                            selected = language == code,
+                                            onClick = { viewModel.setLanguage(code) },
+                                            text = stringResource(labelRes),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 44.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    languageOptions.forEach { (code, labelRes) ->
+                                        SettingsSegmentedPill(
+                                            selected = language == code,
+                                            onClick = { viewModel.setLanguage(code) },
+                                            text = stringResource(labelRes),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 44.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -911,17 +937,20 @@ private fun SettingsSegmentedPill(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp),
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = text,
                 fontSize = 11.5.sp,
+                lineHeight = 14.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = contentColor,
                 textAlign = TextAlign.Center,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -51,13 +51,11 @@ class MountXApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        // Ensure default US English configuration for fresh launches unless overridden by user
-        val defaultLocale = java.util.Locale.US
-        java.util.Locale.setDefault(defaultLocale)
-        val defaultAppConfig = android.content.res.Configuration(resources.configuration)
-        defaultAppConfig.setLocale(defaultLocale)
-        @Suppress("DEPRECATION")
-        resources.updateConfiguration(defaultAppConfig, resources.displayMetrics)
+        // Apply per-app system locale immediately on Android 13+, otherwise default to EN
+        // until DataStore preference is loaded below for background notifications/services.
+        val systemAppLang = app.mountx.util.AppLocaleHelper.readSystemAppLocale(this)
+        val initialLang = app.mountx.util.AppLocaleHelper.resolveEffectiveStartupLanguage(systemAppLang, null)
+        app.mountx.util.AppLocaleHelper.applyLocaleToContext(this, initialLang)
 
         // Configure libsu for root shell access
         Shell.enableVerboseLogging = BuildConfig.DEBUG
@@ -113,6 +111,17 @@ class MountXApp : Application() {
         // Asynchronously check and synchronize Magisk/KernelSU/APatch module silently
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                val storedLang = runCatching { appPreferences.language.first() }.getOrNull()
+                val effectiveLang = app.mountx.util.AppLocaleHelper.resolveEffectiveStartupLanguage(systemAppLang, storedLang)
+                if (systemAppLang != null && storedLang != systemAppLang) {
+                    runCatching { appPreferences.setLanguage(systemAppLang) }
+                }
+                if (effectiveLang != initialLang) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MountXApp, effectiveLang)
+                    }
+                    mountNotificationManager.createNotificationChannels()
+                }
                 ModuleManager.checkAndSyncModuleSilently(this@MountXApp)
                 mountNotificationManager.syncActiveMountNotification()
             } catch (e: Exception) {

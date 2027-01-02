@@ -505,6 +505,7 @@
     <string name="settings_language">Bahasa</string>
     <string name="settings_language_en">English (EN)</string>
     <string name="settings_language_id">Indonesia (ID)</string>
+    <string name="settings_language_zh">简体中文</string>
     <string name="settings_storage">Penyimpanan</string>
     <string name="settings_storage_config">Penyimpanan</string>
     <string name="settings_sd_base_path">Path Dasar SD</string>

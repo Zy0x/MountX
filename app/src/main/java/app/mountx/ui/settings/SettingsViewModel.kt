@@ -17,6 +17,7 @@ import app.mountx.data.model.UpdateInfo
 import app.mountx.data.repository.AppRepository
 import app.mountx.data.rescue.EmergencyRescueManager
 import app.mountx.root.RootShell
+import app.mountx.util.AppLocaleHelper
 import app.mountx.util.AppLogger
 import app.mountx.util.AppPreferences
 import app.mountx.util.ThemeMode
@@ -178,14 +179,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setLanguage(lang: String) {
+        val normalized = AppLocaleHelper.parseSupportedLanguageOrNull(lang) ?: return
         viewModelScope.launch {
-            appPreferences.setLanguage(lang)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                try {
-                    val localeManager = context.getSystemService(android.app.LocaleManager::class.java)
-                    localeManager?.applicationLocales = android.os.LocaleList.forLanguageTags(lang)
-                } catch (_: Exception) {}
-            }
+            appPreferences.setLanguage(normalized)
+            AppLocaleHelper.applySystemAppLocale(context, normalized)
         }
     }
 
@@ -206,7 +203,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun resetSettings() {
-        viewModelScope.launch { appPreferences.resetDefaults() }
+        viewModelScope.launch {
+            appPreferences.resetDefaults()
+            AppLocaleHelper.applySystemAppLocale(context, null)
+        }
     }
 
     fun executeEmergencyReset() {
@@ -404,7 +404,15 @@ class SettingsViewModel @Inject constructor(
                                 appPreferences.setConflictStrategy(cs)
                             }
                         }
-                        prefsObj.optString("language").ifBlank { null }?.let { setLanguage(it) }
+                        prefsObj.optString("language").ifBlank { null }?.let { rawLang ->
+                            val validLang = AppLocaleHelper.parseSupportedLanguageOrNull(rawLang)
+                            if (validLang != null) {
+                                setLanguage(validLang)
+                            } else {
+                                val sanitized = rawLang.take(32).replace(Regex("[\\r\\n]"), " ")
+                                AppLogger.warn("Portability", "Skipping unsupported language tag: $sanitized")
+                            }
+                        }
                         prefsObj.optString("themeMode").ifBlank { null }?.let {
                             runCatching { ThemeMode.valueOf(it) }.getOrNull()?.let { tm ->
                                 appPreferences.setThemeMode(tm)

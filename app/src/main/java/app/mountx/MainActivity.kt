@@ -114,24 +114,31 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by appPreferences.themeMode.collectAsState(initial = app.mountx.util.ThemeMode.SYSTEM)
-            val defaultLang = "en"
-            val language by appPreferences.language.collectAsState(initial = defaultLang)
+            val systemAppLocale = remember {
+                app.mountx.util.AppLocaleHelper.readSystemAppLocale(this@MainActivity)
+            }
+            var pendingSystemLocale by remember { mutableStateOf(systemAppLocale) }
+            val defaultLang = systemAppLocale ?: app.mountx.util.AppLocaleHelper.DEFAULT_LANGUAGE
+            val storedLanguage by appPreferences.language.collectAsState(initial = defaultLang)
+            val language = pendingSystemLocale ?: storedLanguage
+
+            androidx.compose.runtime.LaunchedEffect(systemAppLocale) {
+                val target = systemAppLocale ?: return@LaunchedEffect
+                try {
+                    val currentStored = appPreferences.language.first()
+                    if (currentStored != target) {
+                        appPreferences.setLanguage(target)
+                    }
+                    androidx.compose.runtime.withFrameNanos { }
+                } catch (_: Exception) {
+                } finally {
+                    pendingSystemLocale = null
+                }
+            }
 
             val localizedContext = remember(language) {
-                val locale = if (language == "id") java.util.Locale("id", "ID") else java.util.Locale("en", "US")
-                val fallbackLocale = if (language == "id") java.util.Locale("in", "ID") else java.util.Locale("en", "GB")
-                java.util.Locale.setDefault(locale)
-
-                val config = android.content.res.Configuration(this@MainActivity.resources.configuration)
-                config.setLocale(locale)
-                config.setLocales(android.os.LocaleList(locale, fallbackLocale))
-                config.setLayoutDirection(locale)
-
-                @Suppress("DEPRECATION")
-                this@MainActivity.resources.updateConfiguration(config, this@MainActivity.resources.displayMetrics)
-                @Suppress("DEPRECATION")
-                this@MainActivity.applicationContext.resources.updateConfiguration(config, this@MainActivity.applicationContext.resources.displayMetrics)
-
+                val config = app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MainActivity, language)
+                app.mountx.util.AppLocaleHelper.applyLocaleToContext(this@MainActivity.applicationContext, language)
                 LocalizedActivityContext(this@MainActivity, config)
             }
 
